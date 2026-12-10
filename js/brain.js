@@ -4,8 +4,8 @@ import {
   hasCloudLlm,
   loadMemoryState,
   saveMemoryState,
-} from './config.js?v=20261210b';
-import { formatChineseClockPhrase, getChineseNowSummary, isBirthdayToday } from './clock.js?v=20261210b';
+} from './config.js?v=20261210d';
+import { formatChineseClockPhrase, getChineseNowSummary, isBirthdayToday } from './clock.js?v=20261210d';
 
 const LLM_TIMEOUT_MS = 18000;
 const VALID_EMOTIONS = new Set(['happy', 'shy', 'surprised', 'thinking', 'sleepy', 'sad', 'normal']);
@@ -65,7 +65,7 @@ function formatTimeGapHint(lastTs) {
   return `距离上次聊天已经过去了约 ${diffDays} 天。`;
 }
 
-function buildSystemPrompt(cfg, memoryState) {
+function buildSystemPrompt(cfg, memoryState, weatherSummary = '') {
   const name = cfg.name || '爱莉';
   const master = cfg.masterName || '主人';
   const parts = [];
@@ -76,6 +76,9 @@ function buildSystemPrompt(cfg, memoryState) {
 
   parts.push(`你的名字是：${name}。请称呼对方为「${master}」。`);
   parts.push(`当前真实时间：${getChineseNowSummary(cfg.timeFormat)}。`);
+  if (weatherSummary) {
+    parts.push(`【当地实时天气】\n${weatherSummary}`);
+  }
 
   const gapHint = formatTimeGapHint(memoryState.updatedAt);
   if (gapHint) {
@@ -122,7 +125,7 @@ function buildSystemPrompt(cfg, memoryState) {
   return parts.filter(Boolean).join('\n\n');
 }
 
-function buildDemoReply(userText, cfg) {
+function buildDemoReply(userText, cfg, weatherSnapshot = null) {
   const name = cfg.name || '爱莉';
   const master = cfg.masterName || '主人';
   const now = new Date();
@@ -135,6 +138,22 @@ function buildDemoReply(userText, cfg) {
     if (item.length >= 2) {
       return `[happy] 好呀${master}，我把“${item}”牢牢记在小本本里啦！[remember:${item}]`;
     }
+  }
+
+  if (weatherSnapshot && /天气|下雨|降雨|温度|几度|热不热|冷不冷|带伞|预报/.test(t)) {
+    const s = weatherSnapshot;
+    if (/明天/.test(t) && s.tomorrowText) {
+      const rainPart = Number.isFinite(s.tomorrowRainMax) ? `，降雨概率大约百分之${s.tomorrowRainMax}` : '';
+      return `[happy] 明天${s.city}预计${s.tomorrowText}，气温${s.tomorrowMin}到${s.tomorrowMax}度${rainPart}，${master}提前安排好出行呀！`;
+    }
+    const feels = Number.isFinite(s.feelsLike) ? `，体感${s.feelsLike}度` : '';
+    const rainTip =
+      s.isRain || (Number.isFinite(s.next3hRainProb) && s.next3hRainProb >= 40)
+        ? `，未来三小时降雨概率百分之${s.next3hRainProb ?? 70}，出门记得带伞哦`
+        : Number.isFinite(s.next3hRainProb)
+          ? `，未来三小时降雨概率百分之${s.next3hRainProb}`
+          : '';
+    return `[happy] 现在${s.city}是${s.text}，${s.temp}度${feels}${rainTip}！`;
   }
 
   if (isBirthdayToday(cfg.masterBirthday) && /生日|祝福|今天/.test(t)) {
@@ -336,7 +355,7 @@ export function createBrainController(initialCfg) {
     }
   }
 
-  async function ask(userText, cfg) {
+  async function ask(userText, cfg, { weatherSummary = '', weatherSnapshot = null } = {}) {
     const cleanInput = String(userText || '').trim();
     if (!cleanInput) {
       return { emotion: 'normal', text: '', newMemories: [] };
@@ -344,13 +363,13 @@ export function createBrainController(initialCfg) {
 
     if (!hasCloudLlm(cfg)) {
       await new Promise((r) => setTimeout(r, 220));
-      const parsed = parseEmotionReply(buildDemoReply(cleanInput, cfg));
+      const parsed = parseEmotionReply(buildDemoReply(cleanInput, cfg, weatherSnapshot));
       recordTurn(cleanInput, parsed, cfg);
       return parsed;
     }
 
     const maxMsgs = (Number(cfg?.contextTurns) || 8) * 2;
-    const systemContent = buildSystemPrompt(cfg, memoryState);
+    const systemContent = buildSystemPrompt(cfg, memoryState, weatherSummary);
     const messages = [
       { role: 'system', content: systemContent },
       ...memoryState.history.slice(-maxMsgs).map((m) => ({ role: m.role, content: m.content })),

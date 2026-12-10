@@ -1,4 +1,4 @@
-import { getEffectiveAudioKey, resolveSttMode } from './config.js?v=20261210b';
+import { getEffectiveAudioKey, resolveSttMode } from './config.js?v=20261210d';
 
 const TARGET_SAMPLE_RATE = 16000;
 const MAX_UTTERANCE_SEC = 11;

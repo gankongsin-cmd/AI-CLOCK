@@ -6,17 +6,18 @@ import {
   resolveSttMode,
   sanitizeFixedMemories,
   saveConfig,
-} from './config.js?v=20261210b';
+} from './config.js?v=20261210d';
 import {
   createClockController,
   formatChineseClockPhrase,
   isBirthdayToday,
   isWithinNightWindow,
-} from './clock.js?v=20261210b';
-import { createLive2DStage } from './live2d.js?v=20261210b';
-import { createAudioEngine } from './audio.js?v=20261210b';
-import { createHandsFreeListener } from './listener.js?v=20261210b';
-import { createBrainController } from './brain.js?v=20261210b';
+} from './clock.js?v=20261210d';
+import { createLive2DStage } from './live2d.js?v=20261210d';
+import { createAudioEngine } from './audio.js?v=20261210d';
+import { createHandsFreeListener } from './listener.js?v=20261210d';
+import { createBrainController } from './brain.js?v=20261210d';
+import { createWeatherController, geocodeCity } from './weather.js?v=20261210d';
 
 const BODY_TAP_LINES = {
   head_pat: {
@@ -156,6 +157,8 @@ const btnCloseSettings = document.getElementById('btn-close-settings');
 const btnCancelSettings = document.getElementById('btn-cancel-settings');
 const btnResetSettings = document.getElementById('btn-reset-settings');
 const btnTestTts = document.getElementById('btn-test-tts');
+const btnLocateWeather = document.getElementById('btn-locate-weather');
+const weatherLocateHint = document.getElementById('weather-locate-hint');
 const fixedMemoryListEl = document.getElementById('fixed-memory-list');
 const newMemoryInput = document.getElementById('new-memory-input');
 const btnAddMemory = document.getElementById('btn-add-memory');
@@ -166,6 +169,7 @@ const btnClearContext = document.getElementById('btn-clear-context');
 const clock = createClockController(config.timeFormat, {
   onMinuteChange: (now) => syncNightMode(now),
 });
+const weather = createWeatherController();
 const audio = createAudioEngine();
 const brain = createBrainController(config);
 
@@ -415,7 +419,10 @@ async function handleUserUtterance(userText) {
   let rememberedNotice = '';
 
   try {
-    const { emotion, text, newMemories } = await brain.ask(clean, config);
+    const { emotion, text, newMemories } = await brain.ask(clean, config, {
+      weatherSummary: weather.getPromptSummary(),
+      weatherSnapshot: weather.getSnapshot(),
+    });
 
     if (config.autoRemember && Array.isArray(newMemories) && newMemories.length > 0) {
       const merged = sanitizeFixedMemories([...config.fixedMemories, ...newMemories]);
@@ -548,9 +555,14 @@ btnGreet.addEventListener('click', async () => {
   await audio.unlock();
   const master = config.masterName || '主人';
   const timePhrase = formatChineseClockPhrase(new Date(), config.timeFormat);
+  const w = weather.getSnapshot();
+  const weatherTip =
+    w && (w.isRain || (Number.isFinite(w.next3hRainProb) && w.next3hRainProb >= 50))
+      ? `外面${w.city}${w.text}，出门记得带伞哦！`
+      : '';
   const text = isBirthdayToday(config.masterBirthday)
     ? `现在是${timePhrase}啦，祝${master}生日快乐！今天也要超级开心哦！`
-    : `现在是${timePhrase}啦，${master}今天过得开心吗？有事随时叫我哦！`;
+    : `现在是${timePhrase}啦，${weatherTip}${master}今天过得开心吗？有事随时叫我哦！`;
   await speakDirect(text, 'happy');
 });
 
@@ -584,6 +596,10 @@ const fieldIds = {
   nightDimEnabled: 'cfg-night-dim-enabled',
   nightDimStart: 'cfg-night-dim-start',
   nightDimEnd: 'cfg-night-dim-end',
+  weatherEnabled: 'cfg-weather-enabled',
+  weatherCity: 'cfg-weather-city',
+  weatherLat: 'cfg-weather-lat',
+  weatherLon: 'cfg-weather-lon',
   masterName: 'cfg-master-name',
   masterBirthday: 'cfg-master-birthday',
   masterBio: 'cfg-master-bio',
@@ -672,6 +688,10 @@ function syncConditionalSettingsFields() {
   const nightDisabled = !el('cfg-night-dim-enabled').checked;
   el('cfg-night-start-wrap').hidden = nightDisabled;
   el('cfg-night-end-wrap').hidden = nightDisabled;
+  const weatherDisabled = !el('cfg-weather-enabled').checked;
+  el('cfg-weather-city-wrap').hidden = weatherDisabled;
+  el('cfg-weather-lat-wrap').hidden = weatherDisabled;
+  el('cfg-weather-lon-wrap').hidden = weatherDisabled;
   el('cfg-llm-url-wrap').hidden = el('cfg-llm-provider').value !== 'custom';
   el('cfg-tts-custom-voice-wrap').hidden = el('cfg-tts-voice').value !== 'custom';
   el('cfg-tts-url-wrap').hidden = el('cfg-tts-provider').value !== 'openai';
@@ -694,6 +714,11 @@ function populateSettingsForm(cfg) {
   el(fieldIds.nightDimEnabled).checked = cfg.nightDimEnabled !== false;
   el(fieldIds.nightDimStart).value = String(cfg.nightDimStart);
   el(fieldIds.nightDimEnd).value = String(cfg.nightDimEnd);
+  el(fieldIds.weatherEnabled).checked = cfg.weatherEnabled !== false;
+  el(fieldIds.weatherCity).value = cfg.weatherCity;
+  el(fieldIds.weatherLat).value = String(cfg.weatherLat);
+  el(fieldIds.weatherLon).value = String(cfg.weatherLon);
+  if (weatherLocateHint) weatherLocateHint.textContent = '';
 
   el(fieldIds.masterName).value = cfg.masterName;
   el(fieldIds.masterBirthday).value = cfg.masterBirthday;
@@ -747,6 +772,10 @@ function readSettingsForm() {
     nightDimEnabled: el(fieldIds.nightDimEnabled).checked,
     nightDimStart: Number(el(fieldIds.nightDimStart).value),
     nightDimEnd: Number(el(fieldIds.nightDimEnd).value),
+    weatherEnabled: el(fieldIds.weatherEnabled).checked,
+    weatherCity: el(fieldIds.weatherCity).value.trim() || DEFAULT_CONFIG.weatherCity,
+    weatherLat: Number(el(fieldIds.weatherLat).value),
+    weatherLon: Number(el(fieldIds.weatherLon).value),
     masterName: el(fieldIds.masterName).value.trim() || DEFAULT_CONFIG.masterName,
     masterBirthday: el(fieldIds.masterBirthday).value.trim(),
     masterBio: el(fieldIds.masterBio).value.trim(),
@@ -810,6 +839,7 @@ el('cfg-llm-provider').addEventListener('change', () => {
 for (const id of [
   'cfg-model-preset',
   'cfg-night-dim-enabled',
+  'cfg-weather-enabled',
   'cfg-context-turns',
   'cfg-tts-provider',
   'cfg-tts-voice',
@@ -822,6 +852,27 @@ for (const id of [
   el(id).addEventListener('input', syncConditionalSettingsFields);
   el(id).addEventListener('change', syncConditionalSettingsFields);
 }
+
+btnLocateWeather.addEventListener('click', async () => {
+  const query = el(fieldIds.weatherCity).value.trim();
+  if (!query) {
+    weatherLocateHint.textContent = '请先输入城市名称（例如 Kuantan 或 关丹）';
+    return;
+  }
+  btnLocateWeather.disabled = true;
+  weatherLocateHint.textContent = '正在查询城市坐标...';
+  try {
+    const loc = await geocodeCity(query);
+    el(fieldIds.weatherCity).value = loc.city;
+    el(fieldIds.weatherLat).value = loc.lat.toFixed(4);
+    el(fieldIds.weatherLon).value = loc.lon.toFixed(4);
+    weatherLocateHint.textContent = `已定位：${loc.city}${loc.country ? `（${loc.country}）` : ''} · ${loc.lat.toFixed(4)}, ${loc.lon.toFixed(4)}`;
+  } catch (err) {
+    weatherLocateHint.textContent = `定位失败：${err.message || err}`;
+  } finally {
+    btnLocateWeather.disabled = false;
+  }
+});
 
 btnAddMemory.addEventListener('click', addDraftMemory);
 
@@ -888,6 +939,7 @@ settingsDialog.addEventListener('close', async () => {
 
   config = saveConfig(readSettingsForm());
   applyAppearance(config);
+  weather.updateConfig(config);
   listener.updateConfig(config);
   brain.setSummary(el('cfg-context-summary').value, config);
   brain.syncPersistence(config);
@@ -953,6 +1005,7 @@ function boot() {
   syncHandsFreeButton();
   syncMetaRowVisibility();
   clock.start();
+  weather.start(config);
   stage.loadModel({
     modelPreset: config.modelPreset,
     customModelUrl: config.customModelUrl,

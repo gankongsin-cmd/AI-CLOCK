@@ -11,7 +11,7 @@
   <title>Airi Clock · 桌面萌妹语音时钟</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./css/style.css?v=20261210c">
+  <link rel="stylesheet" href="./css/style.css?v=20261210d">
 </head>
 <body>
   <div id="app" class="desk-shell">
@@ -66,6 +66,13 @@
           <time id="clock-time" class="clock-digits" datetime="00:00">
             <span id="clock-hours">12</span><span class="clock-colon" aria-hidden="true">:</span><span id="clock-minutes">00</span><span class="clock-side"><span id="clock-period" class="clock-period" hidden></span><span id="clock-seconds" class="clock-seconds">00</span></span>
           </time>
+
+          <div id="weather-row" class="weather-row" hidden aria-label="当地实时天气">
+            <span id="weather-icon" class="weather-icon" aria-hidden="true"></span>
+            <span id="weather-main" class="weather-main"></span>
+            <span class="dot-sep" aria-hidden="true">·</span>
+            <span id="weather-detail" class="weather-detail"></span>
+          </div>
 
           <div id="meta-row" class="meta-row is-empty">
             <span id="mode-indicator" class="meta-chip is-warn" hidden></span>
@@ -278,6 +285,26 @@
               <span>夜间变暗结束时间</span>
               <select id="cfg-night-dim-end"></select>
             </label>
+            <label class="field checkbox-field">
+              <input id="cfg-weather-enabled" type="checkbox">
+              <span><strong>实时天气预报</strong>（免 Key，每 30 分钟自动更新，语音对话可直接询问天气）</span>
+            </label>
+            <div class="field field-full" id="cfg-weather-city-wrap">
+              <span>所在城市（默认马来西亚关丹 Kuantan，可输入城市名点击定位）</span>
+              <div class="memory-add-row">
+                <input id="cfg-weather-city" type="text" placeholder="例如：关丹 / Kuantan / Kuala Lumpur">
+                <button type="button" id="btn-locate-weather" class="secondary-btn small-btn">🔍 定位城市</button>
+              </div>
+              <span id="weather-locate-hint" class="field-hint"></span>
+            </div>
+            <label class="field" id="cfg-weather-lat-wrap">
+              <span>纬度（Latitude）</span>
+              <input id="cfg-weather-lat" type="text" inputmode="decimal" placeholder="3.8168">
+            </label>
+            <label class="field" id="cfg-weather-lon-wrap">
+              <span>经度（Longitude）</span>
+              <input id="cfg-weather-lon" type="text" inputmode="decimal" placeholder="103.3222">
+            </label>
           </div>
         </fieldset>
 
@@ -483,6 +510,6 @@
   <script src="https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/pixi.js@6.5.10/dist/browser/pixi.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js" defer></script>
-  <script type="module" src="./js/app.js?v=20261210b"></script>
+  <script type="module" src="./js/app.js?v=20261210d"></script>
 </body>
 </html>

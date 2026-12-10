@@ -64,6 +64,12 @@ export const DEFAULT_CONFIG = {
   nightDimStart: 23,
   nightDimEnd: 7,
 
+  // Local Weather (Open-Meteo, free & no API key)
+  weatherEnabled: true,
+  weatherCity: '关丹',
+  weatherLat: 3.8168,
+  weatherLon: 103.3222,
+
   // Master Profile & Memory
   masterName: '主人',
   masterBirthday: '',
@@ -126,6 +132,12 @@ function normalizeConfig(raw) {
   const endH = Number(merged.nightDimEnd);
   merged.nightDimStart = Number.isFinite(startH) ? ((Math.round(startH) % 24) + 24) % 24 : 23;
   merged.nightDimEnd = Number.isFinite(endH) ? ((Math.round(endH) % 24) + 24) % 24 : 7;
+  merged.weatherEnabled = merged.weatherEnabled !== false;
+  merged.weatherCity = String(merged.weatherCity || '').trim() || DEFAULT_CONFIG.weatherCity;
+  const lat = Number(merged.weatherLat);
+  const lon = Number(merged.weatherLon);
+  merged.weatherLat = Number.isFinite(lat) && lat >= -90 && lat <= 90 ? lat : DEFAULT_CONFIG.weatherLat;
+  merged.weatherLon = Number.isFinite(lon) && lon >= -180 && lon <= 180 ? lon : DEFAULT_CONFIG.weatherLon;
   merged.masterName = String(merged.masterName || '').trim() || DEFAULT_CONFIG.masterName;
   merged.masterBirthday = String(merged.masterBirthday || '').trim();
   merged.masterBio = String(merged.masterBio || '').trim();

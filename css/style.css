@@ -375,6 +375,9 @@ html[data-low-power="true"] .ambient-bg {
   .clock-digits {
     font-size: clamp(5.2rem, min(32.5cqi, 44dvh), 20rem);
   }
+  .weather-row {
+    font-size: clamp(1.02rem, min(4.1cqi, 3.3dvh), 1.9rem);
+  }
 }
 
 .clock-colon {
@@ -417,6 +420,36 @@ html[data-low-power="true"] .ambient-bg {
   font-weight: 600;
   color: var(--muted);
   letter-spacing: 0.02em;
+}
+
+.weather-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: clamp(1.02rem, 2.15vw, 1.7rem);
+  color: var(--muted);
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.weather-row[hidden] {
+  display: none;
+}
+
+.weather-icon {
+  font-size: 1.08em;
+  line-height: 1;
+}
+
+.weather-main {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.weather-detail.is-rain-alert {
+  color: var(--accent-2);
+  font-weight: 600;
 }
 
 .meta-row {
@@ -703,17 +736,20 @@ html[data-night-mode="true"] .night-scrim {
   opacity: 1;
 }
 
-html[data-night-mode="true"] .clock-digits {
+html[data-night-mode="true"] .clock-digits,
+html[data-night-mode="true"] .weather-main {
   color: #ddd0c8;
 }
 
 html[data-night-mode="true"] .date-row,
-html[data-night-mode="true"] .clock-seconds {
+html[data-night-mode="true"] .clock-seconds,
+html[data-night-mode="true"] .weather-row {
   color: #93889c;
 }
 
 html[data-night-mode="true"] .greeting-text,
-html[data-night-mode="true"] .clock-colon {
+html[data-night-mode="true"] .clock-colon,
+html[data-night-mode="true"] .weather-detail.is-rain-alert {
   color: #c97f9a;
 }
 
@@ -963,6 +999,12 @@ html[data-low-power="false"] dialog::backdrop {
 
 .field[hidden] {
   display: none;
+}
+
+.field-hint {
+  font-size: 0.76rem;
+  color: var(--accent-2);
+  min-height: 1.1em;
 }
 
 .field input[type="text"],
