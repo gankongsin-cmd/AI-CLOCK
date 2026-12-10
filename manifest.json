@@ -1,0 +1,18 @@
+{
+  "name": "Airi Clock · 桌面萌妹时钟",
+  "short_name": "Airi Clock",
+  "description": "面向低配旧平板优化的横屏 Live2D 桌面时钟与全云端语音 AI 伙伴",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0d101b",
+  "theme_color": "#0d101b",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

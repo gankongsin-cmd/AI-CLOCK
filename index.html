@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="midnight" data-low-power="true">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#0d101b">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Airi Clock · 桌面萌妹语音时钟</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+  <div id="app" class="desk-shell">
+    <!-- Subtle ambient aura (disabled/simplified in 2GB low-power mode) -->
+    <div class="ambient-bg" aria-hidden="true"></div>
+
+    <!-- Top Floating Controls -->
+    <header class="top-bar" aria-label="快捷控制栏">
+      <div class="status-cluster">
+        <span id="state-dot" class="state-dot state-sleep" aria-hidden="true"></span>
+        <span id="state-text" class="state-text">点击屏幕启动免手动监听</span>
+        <span id="perf-badge" class="pill-badge" title="2GB 旧平板省内存模式">2GB 省电</span>
+      </div>
+
+      <nav class="control-strip" aria-label="功能按钮">
+        <button id="btn-handsfree" type="button" class="icon-btn" aria-pressed="false" title="开启/暂停免手动监听">
+          <span class="btn-icon" aria-hidden="true">🎙️</span>
+          <span class="btn-label">监听</span>
+        </button>
+        <button id="btn-mute" type="button" class="icon-btn" aria-pressed="false" title="开启/静音语音播报">
+          <span class="btn-icon" aria-hidden="true">🔊</span>
+          <span class="btn-label">语音</span>
+        </button>
+        <button id="btn-greet" type="button" class="icon-btn" title="和她打个招呼 / 测试语音">
+          <span class="btn-icon" aria-hidden="true">✨</span>
+          <span class="btn-label">打招呼</span>
+        </button>
+        <button id="btn-fullscreen" type="button" class="icon-btn" title="全屏显示并保持常亮">
+          <span class="btn-icon" aria-hidden="true">⛶</span>
+          <span class="btn-label">全屏</span>
+        </button>
+        <button id="btn-settings" type="button" class="icon-btn" title="打开设置">
+          <span class="btn-icon" aria-hidden="true">⚙️</span>
+          <span class="btn-label">设置</span>
+        </button>
+      </nav>
+    </header>
+
+    <!-- Main Landscape Split Stage -->
+    <main id="desk-stage" class="desk-stage">
+      <!-- Left Column: Clock + Live Subtitles + Voice Meter -->
+      <section class="clock-pane" aria-label="时钟与对话面板">
+        <div id="clock-drift-box" class="clock-block">
+          <div class="date-row">
+            <span id="date-text" class="date-text">--月--日</span>
+            <span class="dot-sep" aria-hidden="true">·</span>
+            <span id="weekday-text" class="weekday-text">星期-</span>
+            <span class="dot-sep" aria-hidden="true">·</span>
+            <span id="greeting-text" class="greeting-text">你好呀</span>
+          </div>
+
+          <time id="clock-time" class="clock-digits" datetime="00:00">
+            <span id="clock-hours">00</span><span class="clock-colon" aria-hidden="true">:</span><span id="clock-minutes">00</span><span id="clock-seconds" class="clock-seconds">00</span>
+          </time>
+
+          <div class="meta-row">
+            <span id="mode-indicator" class="meta-chip">演示模式 · 可在设置中填入 API</span>
+            <span id="wakelock-indicator" class="meta-chip">屏幕常亮待启动</span>
+          </div>
+        </div>
+
+        <!-- Dialogue Subtitle Card -->
+        <section class="dialogue-panel" aria-live="polite" aria-label="实时对话字幕">
+          <div id="user-transcript-row" class="transcript-row is-empty">
+            <span class="speaker-tag speaker-user">你</span>
+            <p id="user-transcript" class="transcript-text"></p>
+          </div>
+          <div id="ai-reply-row" class="transcript-row">
+            <span id="ai-speaker-tag" class="speaker-tag speaker-ai">爱莉</span>
+            <p id="ai-reply" class="reply-text">主人好呀~ 点一下屏幕唤醒我，之后直接对我说话就能聊天啦！</p>
+          </div>
+        </section>
+
+        <!-- Voice Level Meter + Optional Text Input -->
+        <div class="interaction-bar">
+          <div class="meter-wrap" title="实时麦克风音量">
+            <span id="mic-indicator" class="mic-pill">待唤醒</span>
+            <div class="meter-track" aria-hidden="true">
+              <div id="mic-meter-fill" class="meter-fill"></div>
+              <div id="mic-threshold-mark" class="meter-threshold"></div>
+            </div>
+          </div>
+
+          <form id="chat-form" class="quick-chat-form" autocomplete="off">
+            <label for="chat-input" class="visually-hidden">手动输入消息</label>
+            <input
+              id="chat-input"
+              type="text"
+              class="quick-chat-input"
+              placeholder="也可以打字和她聊天（回车发送）..."
+              maxlength="200"
+            >
+            <button type="submit" id="send-button" class="send-btn">发送</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- Right Column: Live2D Waifu Stage -->
+      <section id="avatar-pane" class="avatar-pane" aria-label="Live2D 角色舞台">
+        <div id="avatar-aura" class="avatar-aura aura-idle" aria-hidden="true"></div>
+        <canvas id="live2d-canvas" class="live2d-canvas" aria-label="Live2D 角色画布"></canvas>
+
+        <!-- Ultra-lightweight SVG Fallback Chibi (shown automatically if WebGL/CDN fails) -->
+        <div id="svg-fallback" class="svg-fallback" hidden>
+          <svg viewBox="0 0 260 300" class="chibi-svg" role="img" aria-label="萌妹角色备用形象">
+            <defs>
+              <radialGradient id="skinGlow" cx="50%" cy="45%" r="55%">
+                <stop offset="0%" stop-color="#fff4ee"/>
+                <stop offset="100%" stop-color="#ffdcd0"/>
+              </radialGradient>
+              <linearGradient id="hairGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#ff9ec4"/>
+                <stop offset="100%" stop-color="#e16a9f"/>
+              </linearGradient>
+              <linearGradient id="dressGrad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#5d7cff"/>
+                <stop offset="100%" stop-color="#35469c"/>
+              </linearGradient>
+            </defs>
+            <g class="chibi-body-group">
+              <!-- Back Hair -->
+              <path d="M55 110 C42 185 45 245 75 268 L185 268 C215 245 218 185 205 110 C198 48 165 25 130 25 C95 25 62 48 55 110 Z" fill="url(#hairGrad)"/>
+              <!-- Shoulders / Sailor Outfit -->
+              <path d="M78 228 C82 200 105 190 130 190 C155 190 178 200 182 228 L195 288 L65 288 Z" fill="url(#dressGrad)"/>
+              <path d="M102 195 L130 232 L158 195 L146 190 L130 208 L114 190 Z" fill="#ffffff"/>
+              <path d="M123 222 L130 245 L137 222 Z" fill="#ff73a5"/>
+              <!-- Neck -->
+              <rect x="120" y="176" width="20" height="22" rx="8" fill="#ffd9cc"/>
+              <!-- Head -->
+              <ellipse cx="130" cy="126" rx="64" ry="60" fill="url(#skinGlow)"/>
+              <!-- Front Bangs -->
+              <path d="M66 116 C68 58 96 36 130 36 C164 36 192 58 194 116 C182 95 170 84 156 106 C148 82 135 76 125 104 C112 78 96 86 86 108 C76 92 70 102 66 116 Z" fill="url(#hairGrad)"/>
+              <!-- Hair Clip -->
+              <rect x="163" y="77" width="18" height="7" rx="3.5" transform="rotate(20 172 80)" fill="#ffe07d"/>
+              <!-- Blush -->
+              <ellipse id="chibi-blush-l" cx="89" cy="141" rx="11" ry="6" fill="#ff7aa8" opacity="0.42"/>
+              <ellipse id="chibi-blush-r" cx="171" cy="141" rx="11" ry="6" fill="#ff7aa8" opacity="0.42"/>
+              <!-- Eyes -->
+              <g id="chibi-eyes">
+                <ellipse cx="102" cy="126" rx="10" ry="12" fill="#2c2440"/>
+                <circle cx="99" cy="121" r="3.8" fill="#ffffff"/>
+                <circle cx="105" cy="130" r="1.8" fill="#ff9ec4"/>
+                <ellipse cx="158" cy="126" rx="10" ry="12" fill="#2c2440"/>
+                <circle cx="155" cy="121" r="3.8" fill="#ffffff"/>
+                <circle cx="161" cy="130" r="1.8" fill="#ff9ec4"/>
+              </g>
+              <!-- Mouth (animated via scaleY during TTS) -->
+              <ellipse id="chibi-mouth" cx="130" cy="154" rx="7" ry="3.5" fill="#e55d87"/>
+            </g>
+          </svg>
+        </div>
+
+        <div id="avatar-loading" class="avatar-loading">正在加载 Live2D 角色...</div>
+        <div id="emotion-badge" class="emotion-badge" aria-hidden="true">🌸 待机中</div>
+      </section>
+    </main>
+
+    <!-- One-tap Wake Overlay (required by Chrome autoplay & mic permission rules) -->
+    <div id="wake-overlay" class="wake-overlay" role="region" aria-label="启动唤醒界面">
+      <div class="wake-card">
+        <div class="wake-badge">横屏桌搭 · 2GB 低内存优化 · 全云端语音</div>
+        <h1 class="wake-title">点击唤醒你的桌面语音萌妹</h1>
+        <p class="wake-desc">
+          Chrome 要求首次点击屏幕以解锁<strong>麦克风持续监听</strong>、<strong>可爱语音播报</strong>与<strong>屏幕常亮</strong>。<br>
+          未填 API Key 也能先用<strong>演示模式</strong>直接试玩！
+        </p>
+        <div class="wake-actions">
+          <button id="btn-start-handsfree" type="button" class="primary-btn">
+            🎙️ 唤醒并开启免手动监听
+          </button>
+          <button id="btn-start-silent" type="button" class="secondary-btn">
+            🕒 仅开启时钟与角色（稍后开麦）
+          </button>
+        </div>
+        <button id="btn-wake-settings" type="button" class="text-btn">
+          ⚙️ 先配置 DeepSeek / 硅基流动可爱中文 TTS
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Native Modal Settings Dialog (modern-web-guidance compliant) -->
+  <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-title" class="settings-dialog">
+    <form id="settings-form" method="dialog" class="settings-form">
+      <header class="dialog-header">
+        <div>
+          <h1 id="settings-title" class="dialog-title">桌搭与云端 AI 设置</h1>
+          <p class="dialog-subtitle">配置保存在本机浏览器 localStorage，不上传到第三方服务器</p>
+        </div>
+        <button type="button" id="btn-close-settings" class="close-btn" aria-label="关闭设置">✕</button>
+      </header>
+
+      <div class="dialog-body scroller">
+        <!-- Quick Cloud Preset Guide -->
+        <div class="tip-banner">
+          <strong>最省心全云端组合（推荐）：</strong>
+          填一个 <strong>硅基流动 SiliconFlow Key</strong> 就能同时跑 <em>DeepSeek-V3 对话 + SenseVoice 中文语音识别 + CosyVoice2 可爱女声 TTS</em>；或者对话用官方 DeepSeek Key + 语音用硅基流动 / Cloudflare Worker 代理。
+        </div>
+
+        <!-- 1. Character & Performance -->
+        <fieldset class="setting-group">
+          <legend>1. 角色、外观与 2GB 平板优化</legend>
+          <div class="field-grid">
+            <label class="field">
+              <span>角色昵称</span>
+              <input id="cfg-name" type="text" placeholder="爱莉">
+            </label>
+            <label class="field">
+              <span>Live2D 模型</span>
+              <select id="cfg-model-preset">
+                <option value="hiyori">Hiyori 日和（AIRI 同款少女 · 推荐）</option>
+                <option value="mao">Mao 魔法少女（单贴图超轻量 · 最省 2GB 内存）</option>
+                <option value="haru">Haru 春（温柔学姐 · 带多套表情）</option>
+                <option value="svg">极简矢量萌妹（0 WebGL 占用 · 老旧平板必流畅）</option>
+                <option value="custom">自定义 .model3.json 地址</option>
+              </select>
+            </label>
+            <label class="field field-full" id="cfg-custom-model-wrap" hidden>
+              <span>自定义 Live2D 模型 URL（需支持 HTTPS 与 CORS）</span>
+              <input id="cfg-custom-model-url" type="url" placeholder="https://.../model.model3.json">
+            </label>
+            <label class="field">
+              <span>桌面主题</span>
+              <select id="cfg-theme">
+                <option value="midnight">午夜霓虹（护眼深色 · 推荐）</option>
+                <option value="sakura">樱花夜空（柔和粉紫）</option>
+                <option value="daylight">晨光素雅（浅色桌搭）</option>
+                <option value="auto">跟随系统深浅色</option>
+              </select>
+            </label>
+            <label class="field checkbox-field">
+              <input id="cfg-low-power" type="checkbox">
+              <span><strong>2GB 旧平板省内存模式</strong>（24fps、1x 渲染、关闭高耗模糊特效）</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <!-- 2. Cloud Worker Proxy (Optional) -->
+        <fieldset class="setting-group">
+          <legend>2. 云端 Worker 代理（可选，填了可免在平板保存 Key）</legend>
+          <div class="field-grid">
+            <label class="field field-full">
+              <span>Cloudflare Worker / 本地服务地址（留空则前端直连云端 API）</span>
+              <input id="cfg-proxy-url" type="url" placeholder="例如 https://your-worker.workers.dev 或留空">
+            </label>
+            <label class="field field-full">
+              <span>代理访问令牌（可选，对应 Worker 的 ACCESS_TOKEN）</span>
+              <input id="cfg-proxy-token" type="password" placeholder="留空表示不启用令牌校验">
+            </label>
+          </div>
+        </fieldset>
+
+        <!-- 3. Brain (DeepSeek / SiliconFlow LLM) -->
+        <fieldset class="setting-group">
+          <legend>3. 云端大脑（DeepSeek 对话 API）</legend>
+          <div class="field-grid">
+            <label class="field">
+              <span>对话服务商</span>
+              <select id="cfg-llm-provider">
+                <option value="deepseek">DeepSeek 官方 (api.deepseek.com)</option>
+                <option value="siliconflow">硅基流动 SiliconFlow (DeepSeek-V3)</option>
+                <option value="custom">自定义 OpenAI 兼容接口</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>模型名称</span>
+              <input id="cfg-llm-model" type="text" placeholder="deepseek-chat">
+            </label>
+            <label class="field field-full" id="cfg-llm-url-wrap" hidden>
+              <span>自定义 Chat Completions 地址</span>
+              <input id="cfg-llm-url" type="url" placeholder="https://api.deepseek.com/v1/chat/completions">
+            </label>
+            <label class="field field-full">
+              <span>大脑 API Key（留空则进入免 Key 演示模式）</span>
+              <input id="cfg-llm-key" type="password" placeholder="sk-...">
+            </label>
+            <label class="field field-full">
+              <span>角色人设提示词（System Prompt）</span>
+              <textarea id="cfg-persona" rows="3"></textarea>
+            </label>
+          </div>
+        </fieldset>
+
+        <!-- 4. Cute Chinese TTS -->
+        <fieldset class="setting-group">
+          <legend>4. 可爱中文语音合成（TTS）</legend>
+          <div class="field-grid">
+            <label class="field">
+              <span>TTS 引擎</span>
+              <select id="cfg-tts-provider">
+                <option value="siliconflow">硅基流动 CosyVoice2 可爱中文女声（推荐）</option>
+                <option value="browser">浏览器自带中文女声（免 Key · 自动可爱调音）</option>
+                <option value="openai">通用 OpenAI / 自建 Edge-TTS 兼容接口</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>音色选择</span>
+              <select id="cfg-tts-voice">
+                <option value="FunAudioLLM/CosyVoice2-0.5B:diana">Diana · 欢快元气少女（最可爱推荐）</option>
+                <option value="FunAudioLLM/CosyVoice2-0.5B:claire">Claire · 温柔甜美女声</option>
+                <option value="FunAudioLLM/CosyVoice2-0.5B:anna">Anna · 软萌治愈女声</option>
+                <option value="FunAudioLLM/CosyVoice2-0.5B:bella">Bella · 活泼明快女声</option>
+                <option value="custom">自定义音色 ID / 克隆音色 URI</option>
+              </select>
+            </label>
+            <label class="field field-full" id="cfg-tts-custom-voice-wrap" hidden>
+              <span>自定义音色名称 / URI（如 zh-CN-XiaoyiNeural 或 speech:...）</span>
+              <input id="cfg-tts-custom-voice" type="text" placeholder="FunAudioLLM/CosyVoice2-0.5B:diana">
+            </label>
+            <label class="field field-full" id="cfg-tts-url-wrap" hidden>
+              <span>自定义 TTS 接口地址（/v1/audio/speech）</span>
+              <input id="cfg-tts-url" type="url" placeholder="https://api.siliconflow.cn/v1/audio/speech">
+            </label>
+            <label class="field field-full">
+              <span>语音 API Key（若与硅基流动 Key 相同可留空自动复用）</span>
+              <input id="cfg-audio-key" type="password" placeholder="硅基流动 / TTS API Key（留空自动尝试复用大脑 Key）">
+            </label>
+            <label class="field">
+              <span>语速（<output id="out-tts-speed">1.08</output>x）</span>
+              <input id="cfg-tts-speed" type="range" min="0.8" max="1.4" step="0.02">
+            </label>
+            <label class="field">
+              <span>浏览器音调可爱度（<output id="out-tts-pitch">1.22</output>）</span>
+              <input id="cfg-tts-pitch" type="range" min="0.9" max="1.5" step="0.02">
+            </label>
+          </div>
+          <div class="inline-actions">
+            <button type="button" id="btn-test-tts" class="secondary-btn small-btn">🔊 试听当前可爱语音</button>
+          </div>
+        </fieldset>
+
+        <!-- 5. Hands-free Continuous Listening (STT) -->
+        <fieldset class="setting-group">
+          <legend>5. 免手动一直监听（语音识别 STT）</legend>
+          <div class="field-grid">
+            <label class="field">
+              <span>监听识别方式</span>
+              <select id="cfg-stt-provider">
+                <option value="auto">智能自动（有语音 Key 走云端 SenseVoice，无 Key 走浏览器）</option>
+                <option value="siliconflow">云端 VAD + 硅基流动 SenseVoiceSmall（国内直连最稳）</option>
+                <option value="groq">云端 VAD + Groq Whisper（海外超快免费）</option>
+                <option value="webspeech">浏览器内置 Web Speech（免 Key，需能连 Google）</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>唤醒词过滤（留空 = 听到说话就自动回应）</span>
+              <input id="cfg-wake-words" type="text" placeholder="留空自由聊天，或填：爱莉,小爱,你好">
+            </label>
+            <label class="field">
+              <span>收音灵敏度阈值（<output id="out-vad-threshold">0.035</output>）</span>
+              <input id="cfg-vad-threshold" type="range" min="0.012" max="0.12" step="0.002">
+            </label>
+            <label class="field">
+              <span>说话停顿判定（<output id="out-vad-silence">1.1</output> 秒）</span>
+              <input id="cfg-vad-silence" type="range" min="0.6" max="2.2" step="0.1">
+            </label>
+            <label class="field field-full" id="cfg-groq-key-wrap" hidden>
+              <span>Groq API Key</span>
+              <input id="cfg-groq-key" type="password" placeholder="gsk_...">
+            </label>
+          </div>
+        </fieldset>
+      </div>
+
+      <footer class="dialog-footer">
+        <button type="button" id="btn-reset-settings" class="text-btn danger-text">恢复默认</button>
+        <div class="footer-right">
+          <button type="submit" value="cancel" class="secondary-btn">取消</button>
+          <button type="submit" value="save" class="primary-btn" autofocus>保存并应用</button>
+        </div>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Live2D Cubism 4 Core + PixiJS v6 + pixi-live2d-display (loaded with graceful fallback) -->
+  <script src="https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/pixi.js@6.5.10/dist/browser/pixi.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js" defer></script>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
