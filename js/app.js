@@ -17,7 +17,7 @@ import { createLive2DStage } from './live2d.js?v=20261210d';
 import { createAudioEngine } from './audio.js?v=20261210d';
 import { createHandsFreeListener } from './listener.js?v=20261210d';
 import { createBrainController } from './brain.js?v=20261210d';
-import { createWeatherController, geocodeCity } from './weather.js?v=20261210d';
+import { createWeatherController, geocodeCity } from './weather.js?v=20261210e';
 
 const BODY_TAP_LINES = {
   head_pat: {
