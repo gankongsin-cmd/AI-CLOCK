@@ -60,6 +60,9 @@ export const DEFAULT_CONFIG = {
   theme: 'midnight',
   timeFormat: '12h', // '12h' | '24h'
   lowPower: true,
+  nightDimEnabled: true,
+  nightDimStart: 23,
+  nightDimEnd: 7,
 
   // Master Profile & Memory
   masterName: '主人',
@@ -118,6 +121,11 @@ function normalizeConfig(raw) {
   const merged = { ...DEFAULT_CONFIG, ...(raw || {}) };
   merged.name = String(merged.name || '').trim() || DEFAULT_CONFIG.name;
   merged.timeFormat = merged.timeFormat === '24h' ? '24h' : '12h';
+  merged.nightDimEnabled = merged.nightDimEnabled !== false;
+  const startH = Number(merged.nightDimStart);
+  const endH = Number(merged.nightDimEnd);
+  merged.nightDimStart = Number.isFinite(startH) ? ((Math.round(startH) % 24) + 24) % 24 : 23;
+  merged.nightDimEnd = Number.isFinite(endH) ? ((Math.round(endH) % 24) + 24) % 24 : 7;
   merged.masterName = String(merged.masterName || '').trim() || DEFAULT_CONFIG.masterName;
   merged.masterBirthday = String(merged.masterBirthday || '').trim();
   merged.masterBio = String(merged.masterBio || '').trim();

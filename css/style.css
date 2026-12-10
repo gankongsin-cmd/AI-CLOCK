@@ -193,6 +193,15 @@ html[data-low-power="true"] .ambient-bg {
   justify-content: space-between;
   gap: 12px;
   padding: 12px 20px 6px;
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 0.45s ease, transform 0.45s ease;
+}
+
+.top-bar.is-hidden {
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
 }
 
 .status-cluster {
@@ -372,16 +381,18 @@ html[data-low-power="true"] .ambient-bg {
   flex-direction: column;
   align-items: flex-start;
   justify-content: flex-end;
+  align-self: flex-end;
   gap: 0.08em;
   margin-left: 0.16em;
+  padding-bottom: 0.06em;
   line-height: 1;
 }
 
 .clock-period {
-  font-size: 0.25em;
+  font-size: 0.28em;
   font-weight: 700;
   color: var(--accent);
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   text-transform: lowercase;
 }
 
@@ -403,6 +414,10 @@ html[data-low-power="true"] .ambient-bg {
   margin-top: 6px;
 }
 
+.meta-row.is-empty {
+  display: none;
+}
+
 .meta-chip {
   padding: 4px 11px;
   border-radius: 999px;
@@ -412,10 +427,23 @@ html[data-low-power="true"] .ambient-bg {
   background: var(--surface);
 }
 
-/* Subtle Voice Level Strip (GPU-composited fill) */
+.meta-chip[hidden] {
+  display: none;
+}
+
+.meta-chip.is-warn {
+  border-color: rgba(255, 168, 128, 0.38);
+  color: #ffd7c2;
+}
+
+/* Subtle Voice Level Strip (GPU-composited fill, shown only when mic is active) */
 .voice-strip {
   max-width: 460px;
   width: 100%;
+}
+
+.voice-strip[hidden] {
+  display: none;
 }
 
 .meter-wrap {
@@ -644,6 +672,37 @@ html[data-low-power="true"] .ambient-bg {
 @keyframes chibiBlink {
   0%, 95%, 100% { transform: scaleY(1); }
   97.5% { transform: scaleY(0.08); }
+}
+
+/* ==========================================================================
+   Night Auto-Dim Mode (bedside low-glare palette + GPU-light scrim)
+   ========================================================================== */
+.night-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  background: rgba(4, 5, 12, 0.45);
+  opacity: 0;
+  transition: opacity 0.8s ease;
+}
+
+html[data-night-mode="true"] .night-scrim {
+  opacity: 1;
+}
+
+html[data-night-mode="true"] .clock-digits {
+  color: #ddd0c8;
+}
+
+html[data-night-mode="true"] .date-row,
+html[data-night-mode="true"] .clock-seconds {
+  color: #93889c;
+}
+
+html[data-night-mode="true"] .greeting-text,
+html[data-night-mode="true"] .clock-colon {
+  color: #c97f9a;
 }
 
 /* ==========================================================================

@@ -2,18 +2,21 @@ import {
   DEFAULT_CONFIG,
   LLM_ENDPOINTS,
   MAX_FIXED_MEMORIES,
-  getEffectiveAudioKey,
-  hasCloudLlm,
   loadConfig,
   resolveSttMode,
   sanitizeFixedMemories,
   saveConfig,
-} from './config.js';
-import { createClockController, formatChineseClockPhrase, isBirthdayToday } from './clock.js';
-import { createLive2DStage } from './live2d.js';
-import { createAudioEngine } from './audio.js';
-import { createHandsFreeListener } from './listener.js';
-import { createBrainController } from './brain.js';
+} from './config.js?v=20261210b';
+import {
+  createClockController,
+  formatChineseClockPhrase,
+  isBirthdayToday,
+  isWithinNightWindow,
+} from './clock.js?v=20261210b';
+import { createLive2DStage } from './live2d.js?v=20261210b';
+import { createAudioEngine } from './audio.js?v=20261210b';
+import { createHandsFreeListener } from './listener.js?v=20261210b';
+import { createBrainController } from './brain.js?v=20261210b';
 
 const BODY_TAP_LINES = {
   head_pat: {
@@ -110,21 +113,29 @@ const BODY_TAP_LINES = {
   },
 };
 
+const TOP_BAR_IDLE_MS = 10000;
+
 let config = loadConfig();
 let busy = false;
 let wakeLockSentinel = null;
 let lastTapSpeakAt = 0;
 let lastThresholdPct = -1;
-let fallbackNoticeTimer = null;
+let modeAlertTimer = null;
+let wakeLockAlertTimer = null;
 let statusFlashTimer = null;
+let topBarHideTimer = null;
 let draftFixedMemories = [];
 
 // Core DOM nodes
+const topBar = document.getElementById('top-bar');
+const avatarPane = document.getElementById('avatar-pane');
 const stateDot = document.getElementById('state-dot');
 const stateText = document.getElementById('state-text');
 const perfBadge = document.getElementById('perf-badge');
+const metaRow = document.getElementById('meta-row');
 const modeIndicator = document.getElementById('mode-indicator');
 const wakelockIndicator = document.getElementById('wakelock-indicator');
+const voiceStrip = document.getElementById('voice-strip');
 const micIndicator = document.getElementById('mic-indicator');
 const micMeterFill = document.getElementById('mic-meter-fill');
 const micThresholdMark = document.getElementById('mic-threshold-mark');
@@ -152,7 +163,9 @@ const contextMemoryMeta = document.getElementById('context-memory-meta');
 const btnClearContext = document.getElementById('btn-clear-context');
 
 // Controllers
-const clock = createClockController(config.timeFormat);
+const clock = createClockController(config.timeFormat, {
+  onMinuteChange: (now) => syncNightMode(now),
+});
 const audio = createAudioEngine();
 const brain = createBrainController(config);
 
@@ -202,9 +215,84 @@ const listener = createHandsFreeListener({
   },
   onError: (msg) => {
     setVisualState('sleep', msg);
+    showModeAlert(msg, 6500);
+    revealTopBar();
     syncHandsFreeButton();
   },
 });
+
+function syncMetaRowVisibility() {
+  const anyVisible = !modeIndicator.hidden || !wakelockIndicator.hidden;
+  metaRow.classList.toggle('is-empty', !anyVisible);
+}
+
+function showModeAlert(notice, durationMs = 6000) {
+  if (!notice) return;
+  if (modeAlertTimer) clearTimeout(modeAlertTimer);
+  modeIndicator.textContent = notice;
+  modeIndicator.hidden = false;
+  syncMetaRowVisibility();
+  modeAlertTimer = setTimeout(() => {
+    modeAlertTimer = null;
+    modeIndicator.hidden = true;
+    modeIndicator.textContent = '';
+    syncMetaRowVisibility();
+  }, durationMs);
+}
+
+function showWakeLockAlert(notice, durationMs = 6000) {
+  if (!notice) return;
+  if (wakeLockAlertTimer) clearTimeout(wakeLockAlertTimer);
+  wakelockIndicator.textContent = notice;
+  wakelockIndicator.hidden = false;
+  syncMetaRowVisibility();
+  wakeLockAlertTimer = setTimeout(() => {
+    wakeLockAlertTimer = null;
+    wakelockIndicator.hidden = true;
+    wakelockIndicator.textContent = '';
+    syncMetaRowVisibility();
+  }, durationMs);
+}
+
+function clearWakeLockAlert() {
+  if (wakeLockAlertTimer) {
+    clearTimeout(wakeLockAlertTimer);
+    wakeLockAlertTimer = null;
+  }
+  wakelockIndicator.hidden = true;
+  wakelockIndicator.textContent = '';
+  syncMetaRowVisibility();
+}
+
+function scheduleTopBarHide() {
+  if (topBarHideTimer) {
+    clearTimeout(topBarHideTimer);
+    topBarHideTimer = null;
+  }
+  if (!wakeOverlay.hidden || settingsDialog.open) {
+    topBar.classList.remove('is-hidden');
+    return;
+  }
+  topBarHideTimer = setTimeout(() => {
+    topBarHideTimer = null;
+    if (wakeOverlay.hidden && !settingsDialog.open) {
+      topBar.classList.add('is-hidden');
+    }
+  }, TOP_BAR_IDLE_MS);
+}
+
+function revealTopBar() {
+  topBar.classList.remove('is-hidden');
+  scheduleTopBarHide();
+}
+
+function syncNightMode(now = new Date()) {
+  const isNight =
+    Boolean(config.nightDimEnabled) &&
+    isWithinNightWindow(now.getHours(), config.nightDimStart, config.nightDimEnd);
+  document.documentElement.dataset.nightMode = String(isNight);
+  stage.setDefaultIdleEmotion(isNight ? 'sleepy' : 'normal');
+}
 
 function setVisualState(state, text) {
   stateDot.className = `state-dot state-${state}`;
@@ -228,6 +316,7 @@ function setVisualState(state, text) {
 function flashStatusMessage(text, durationMs = 4200) {
   if (statusFlashTimer) clearTimeout(statusFlashTimer);
   stateText.textContent = text;
+  revealTopBar();
   statusFlashTimer = setTimeout(() => {
     statusFlashTimer = null;
     if (!busy) {
@@ -240,19 +329,11 @@ function flashStatusMessage(text, durationMs = 4200) {
   }, durationMs);
 }
 
-function showTransientModeNotice(notice) {
-  if (fallbackNoticeTimer) clearTimeout(fallbackNoticeTimer);
-  modeIndicator.textContent = notice;
-  fallbackNoticeTimer = setTimeout(() => {
-    fallbackNoticeTimer = null;
-    applyAppearance(config);
-  }, 5500);
-}
-
 function syncHandsFreeButton() {
   const on = listener.isActive();
   btnHandsfree.setAttribute('aria-pressed', String(on));
   btnHandsfree.querySelector('.btn-label').textContent = on ? '监听中' : '开麦';
+  voiceStrip.hidden = !on;
 }
 
 function applyAppearance(cfg) {
@@ -260,30 +341,12 @@ function applyAppearance(cfg) {
   document.documentElement.dataset.lowPower = String(Boolean(cfg.lowPower));
   perfBadge.textContent = cfg.lowPower ? '2GB 省电' : '标准画质';
   clock.setFormat(cfg.timeFormat);
-
-  const llmOk = hasCloudLlm(cfg);
-  const sttMode = resolveSttMode(cfg);
-  const ttsLabel =
-    cfg.ttsProvider === 'browser'
-      ? '浏览器可爱女声'
-      : getEffectiveAudioKey(cfg) || cfg.proxyUrl
-        ? '云端可爱女声'
-        : '浏览器兜底女声';
-  const sttLabel =
-    sttMode === 'siliconflow'
-      ? '云端 SenseVoice'
-      : sttMode === 'groq'
-        ? '云端 Groq'
-        : '浏览器语音';
-
-  modeIndicator.textContent = llmOk
-    ? `云端 AI · ${sttLabel} · ${ttsLabel}`
-    : `免 Key 演示模式 · ${sttLabel} · ${ttsLabel}`;
+  syncNightMode(new Date());
 }
 
 async function requestScreenWakeLock() {
   if (!('wakeLock' in navigator)) {
-    wakelockIndicator.textContent = '建议在平板开启充电常亮';
+    showWakeLockAlert('屏幕常亮不可用，建议开启平板充电常亮', 6000);
     return;
   }
   if (wakeLockSentinel && !wakeLockSentinel.released) {
@@ -292,16 +355,18 @@ async function requestScreenWakeLock() {
   try {
     const sentinel = await navigator.wakeLock.request('screen');
     wakeLockSentinel = sentinel;
-    wakelockIndicator.textContent = '屏幕常亮已开启';
+    clearWakeLockAlert();
     sentinel.addEventListener('release', () => {
       if (wakeLockSentinel === sentinel) {
         wakeLockSentinel = null;
       }
-      wakelockIndicator.textContent = '屏幕常亮待恢复';
+      if (!document.hidden) {
+        showWakeLockAlert('屏幕常亮已中断，点击屏幕或重开全屏恢复', 6000);
+      }
     });
   } catch {
     wakeLockSentinel = null;
-    wakelockIndicator.textContent = '建议在平板开启充电常亮';
+    showWakeLockAlert('屏幕常亮启动失败，建议在平板开启充电常亮', 6000);
   }
 }
 
@@ -324,7 +389,7 @@ async function speakDirect(text, emotion = 'happy', badgeOverride = '', angelOve
   try {
     await audio.speak(text, config, {
       onMouth: (level) => stage.setMouthOpen(level),
-      onFallbackNotice: showTransientModeNotice,
+      onFallbackNotice: (notice) => showModeAlert(notice, 6000),
     });
   } finally {
     busy = false;
@@ -368,12 +433,14 @@ async function handleUserUtterance(userText) {
     setVisualState('speaking', `${config.name || '爱莉'} 正在回应...`);
     await audio.speak(text, config, {
       onMouth: (level) => stage.setMouthOpen(level),
-      onFallbackNotice: showTransientModeNotice,
+      onFallbackNotice: (notice) => showModeAlert(notice, 6000),
     });
   } catch (err) {
     console.error('[App] Reply error:', err);
     stage.setEmotion('sad', 5000);
-    flashStatusMessage(`出错啦：${err.message || err}`, 5000);
+    const errMsg = `对话异常：${err.message || err}`;
+    showModeAlert(errMsg, 6500);
+    flashStatusMessage(errMsg, 5000);
   } finally {
     busy = false;
     stage.setMouthOpen(0);
@@ -398,7 +465,10 @@ async function enableHandsFree() {
     return true;
   } catch (err) {
     syncHandsFreeButton();
-    setVisualState('sleep', `开麦失败：${err.message || err}`);
+    const errMsg = `开麦失败：${err.message || err}`;
+    setVisualState('sleep', errMsg);
+    showModeAlert(errMsg, 6500);
+    revealTopBar();
     return false;
   }
 }
@@ -420,10 +490,22 @@ function buildWakeGreeting(micReady) {
 }
 
 // ==========================================================================
-// Wake Overlay & Top Bar Events
+// Wake Overlay, Top Bar Auto-Hide & Top Bar Events
 // ==========================================================================
+document.addEventListener('pointerdown', (event) => {
+  if (!wakeOverlay.hidden || settingsDialog.open) return;
+  const target = event.target;
+  // Tapping blank space / clock pane / top bar reveals the top bar & resets 10s hide timer;
+  // tapping the character itself keeps the clean desk stage undisturbed.
+  if (avatarPane && avatarPane.contains(target)) {
+    return;
+  }
+  revealTopBar();
+});
+
 btnStartHandsfree.addEventListener('click', async () => {
   wakeOverlay.hidden = true;
+  scheduleTopBarHide();
   // Request microphone permission immediately while user gesture is still active
   const micReady = await enableHandsFree();
   if (micReady) {
@@ -434,6 +516,7 @@ btnStartHandsfree.addEventListener('click', async () => {
 
 btnStartSilent.addEventListener('click', async () => {
   wakeOverlay.hidden = true;
+  scheduleTopBarHide();
   await audio.unlock();
   await requestScreenWakeLock();
   setVisualState('sleep', '时钟待机中 · 随时可点右上角开麦');
@@ -498,6 +581,9 @@ const fieldIds = {
   theme: 'cfg-theme',
   timeFormat: 'cfg-time-format',
   lowPower: 'cfg-low-power',
+  nightDimEnabled: 'cfg-night-dim-enabled',
+  nightDimStart: 'cfg-night-dim-start',
+  nightDimEnd: 'cfg-night-dim-end',
   masterName: 'cfg-master-name',
   masterBirthday: 'cfg-master-birthday',
   masterBio: 'cfg-master-bio',
@@ -583,6 +669,9 @@ function syncContextStatusDisplay() {
 
 function syncConditionalSettingsFields() {
   el('cfg-custom-model-wrap').hidden = el('cfg-model-preset').value !== 'custom';
+  const nightDisabled = !el('cfg-night-dim-enabled').checked;
+  el('cfg-night-start-wrap').hidden = nightDisabled;
+  el('cfg-night-end-wrap').hidden = nightDisabled;
   el('cfg-llm-url-wrap').hidden = el('cfg-llm-provider').value !== 'custom';
   el('cfg-tts-custom-voice-wrap').hidden = el('cfg-tts-voice').value !== 'custom';
   el('cfg-tts-url-wrap').hidden = el('cfg-tts-provider').value !== 'openai';
@@ -602,6 +691,9 @@ function populateSettingsForm(cfg) {
   el(fieldIds.theme).value = cfg.theme;
   el(fieldIds.timeFormat).value = cfg.timeFormat;
   el(fieldIds.lowPower).checked = Boolean(cfg.lowPower);
+  el(fieldIds.nightDimEnabled).checked = cfg.nightDimEnabled !== false;
+  el(fieldIds.nightDimStart).value = String(cfg.nightDimStart);
+  el(fieldIds.nightDimEnd).value = String(cfg.nightDimEnd);
 
   el(fieldIds.masterName).value = cfg.masterName;
   el(fieldIds.masterBirthday).value = cfg.masterBirthday;
@@ -652,6 +744,9 @@ function readSettingsForm() {
     theme: el(fieldIds.theme).value,
     timeFormat: el(fieldIds.timeFormat).value,
     lowPower: el(fieldIds.lowPower).checked,
+    nightDimEnabled: el(fieldIds.nightDimEnabled).checked,
+    nightDimStart: Number(el(fieldIds.nightDimStart).value),
+    nightDimEnd: Number(el(fieldIds.nightDimEnd).value),
     masterName: el(fieldIds.masterName).value.trim() || DEFAULT_CONFIG.masterName,
     masterBirthday: el(fieldIds.masterBirthday).value.trim(),
     masterBio: el(fieldIds.masterBio).value.trim(),
@@ -683,6 +778,11 @@ function readSettingsForm() {
 }
 
 function openSettingsModal() {
+  if (topBarHideTimer) {
+    clearTimeout(topBarHideTimer);
+    topBarHideTimer = null;
+  }
+  topBar.classList.remove('is-hidden');
   populateSettingsForm(config);
   if (typeof settingsDialog.showModal === 'function') {
     if (!settingsDialog.open) settingsDialog.showModal();
@@ -709,6 +809,7 @@ el('cfg-llm-provider').addEventListener('change', () => {
 
 for (const id of [
   'cfg-model-preset',
+  'cfg-night-dim-enabled',
   'cfg-context-turns',
   'cfg-tts-provider',
   'cfg-tts-voice',
@@ -776,6 +877,7 @@ btnTestTts.addEventListener('click', async () => {
 settingsDialog.addEventListener('close', async () => {
   const action = settingsDialog.returnValue;
   settingsDialog.returnValue = '';
+  scheduleTopBarHide();
   if (action !== 'save') return;
 
   const prevModel = config.modelPreset;
@@ -829,12 +931,27 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
   });
 }
 
+function populateHourSelect(selectEl) {
+  if (!selectEl || selectEl.options.length > 0) return;
+  for (let h = 0; h < 24; h++) {
+    const opt = document.createElement('option');
+    opt.value = String(h);
+    const h12 = h % 12 || 12;
+    const ampm = h >= 12 ? 'pm' : 'am';
+    opt.textContent = `${String(h).padStart(2, '0')}:00（${h12}:00 ${ampm}）`;
+    selectEl.appendChild(opt);
+  }
+}
+
 // ==========================================================================
 // Boot Application
 // ==========================================================================
 function boot() {
+  populateHourSelect(el(fieldIds.nightDimStart));
+  populateHourSelect(el(fieldIds.nightDimEnd));
   applyAppearance(config);
   syncHandsFreeButton();
+  syncMetaRowVisibility();
   clock.start();
   stage.loadModel({
     modelPreset: config.modelPreset,

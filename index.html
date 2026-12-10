@@ -11,15 +11,15 @@
   <title>Airi Clock · 桌面萌妹语音时钟</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./css/style.css">
+  <link rel="stylesheet" href="./css/style.css?v=20261210b">
 </head>
 <body>
   <div id="app" class="desk-shell">
     <!-- Subtle ambient aura (disabled/simplified in 2GB low-power mode) -->
     <div class="ambient-bg" aria-hidden="true"></div>
 
-    <!-- Top Floating Controls -->
-    <header class="top-bar" aria-label="快捷控制栏">
+    <!-- Top Floating Controls (auto-hides after 10s idle to prevent clutter & burn-in) -->
+    <header id="top-bar" class="top-bar" aria-label="快捷控制栏">
       <div class="status-cluster">
         <span id="state-dot" class="state-dot state-sleep" aria-hidden="true"></span>
         <span id="state-text" class="state-text">点击屏幕启动免手动监听</span>
@@ -64,17 +64,17 @@
           </div>
 
           <time id="clock-time" class="clock-digits" datetime="00:00">
-            <span id="clock-hours">12</span><span class="clock-colon" aria-hidden="true">:</span><span id="clock-minutes">00</span><span class="clock-side"><span id="clock-period" class="clock-period">am</span><span id="clock-seconds" class="clock-seconds">00</span></span>
+            <span id="clock-hours">12</span><span class="clock-colon" aria-hidden="true">:</span><span id="clock-minutes">00</span><span class="clock-side"><span id="clock-period" class="clock-period" hidden></span><span id="clock-seconds" class="clock-seconds">00</span></span>
           </time>
 
-          <div class="meta-row">
-            <span id="mode-indicator" class="meta-chip">演示模式 · 可在设置中填入 API</span>
-            <span id="wakelock-indicator" class="meta-chip">屏幕常亮待启动</span>
+          <div id="meta-row" class="meta-row is-empty">
+            <span id="mode-indicator" class="meta-chip is-warn" hidden></span>
+            <span id="wakelock-indicator" class="meta-chip is-warn" hidden></span>
           </div>
         </div>
 
-        <!-- Subtle Pure-Voice Mic Level Meter -->
-        <div class="voice-strip">
+        <!-- Subtle Pure-Voice Mic Level Meter (only shown while hands-free mic is active) -->
+        <div id="voice-strip" class="voice-strip" hidden>
           <div class="meter-wrap" title="实时麦克风音量">
             <span id="mic-indicator" class="mic-pill">待唤醒</span>
             <div class="meter-track" aria-hidden="true">
@@ -178,6 +178,9 @@
       </section>
     </main>
 
+    <!-- Soft Night Auto-Dim Scrim (GPU-light, stays below wake overlay & settings dialog) -->
+    <div id="night-scrim" class="night-scrim" aria-hidden="true"></div>
+
     <!-- One-tap Wake Overlay (required by Chrome autoplay & mic permission rules) -->
     <div id="wake-overlay" class="wake-overlay" role="region" aria-label="启动唤醒界面">
       <div class="wake-card">
@@ -262,6 +265,18 @@
             <label class="field checkbox-field">
               <input id="cfg-low-power" type="checkbox">
               <span><strong>2GB 旧平板省内存模式</strong>（24fps、1x 渲染、关闭高耗模糊特效）</span>
+            </label>
+            <label class="field checkbox-field">
+              <input id="cfg-night-dim-enabled" type="checkbox">
+              <span><strong>夜间自动变暗护眼</strong>（设定时段内柔暗画面，角色切换为困困待机）</span>
+            </label>
+            <label class="field" id="cfg-night-start-wrap">
+              <span>夜间变暗开始时间</span>
+              <select id="cfg-night-dim-start"></select>
+            </label>
+            <label class="field" id="cfg-night-end-wrap">
+              <span>夜间变暗结束时间</span>
+              <select id="cfg-night-dim-end"></select>
             </label>
           </div>
         </fieldset>
@@ -468,6 +483,6 @@
   <script src="https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/pixi.js@6.5.10/dist/browser/pixi.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js" defer></script>
-  <script type="module" src="./js/app.js"></script>
+  <script type="module" src="./js/app.js?v=20261210b"></script>
 </body>
 </html>

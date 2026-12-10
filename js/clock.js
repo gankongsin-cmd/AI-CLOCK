@@ -62,7 +62,18 @@ export function getChineseNowSummary(timeFormat = '12h') {
   return `${y}年${m}月${d}日 ${w} ${timeStr}`;
 }
 
-export function createClockController(initialFormat = '12h') {
+export function isWithinNightWindow(hour, startHour = 23, endHour = 7) {
+  const h = ((Number(hour) % 24) + 24) % 24;
+  const s = ((Number(startHour) % 24) + 24) % 24;
+  const e = ((Number(endHour) % 24) + 24) % 24;
+  if (s === e) return false;
+  if (s > e) {
+    return h >= s || h < e;
+  }
+  return h >= s && h < e;
+}
+
+export function createClockController(initialFormat = '12h', { onMinuteChange } = {}) {
   const elHours = document.getElementById('clock-hours');
   const elMinutes = document.getElementById('clock-minutes');
   const elSeconds = document.getElementById('clock-seconds');
@@ -123,6 +134,9 @@ export function createClockController(initialFormat = '12h') {
       elDate.textContent = `${now.getMonth() + 1}月${now.getDate()}日`;
       elWeekday.textContent = WEEKDAYS[now.getDay()];
       elGreeting.textContent = getPeriodGreeting(h);
+      if (typeof onMinuteChange === 'function') {
+        onMinuteChange(now);
+      }
     }
   }
 

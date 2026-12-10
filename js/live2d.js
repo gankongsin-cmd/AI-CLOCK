@@ -1,4 +1,4 @@
-import { MODEL_PRESETS } from './config.js';
+import { MODEL_PRESETS } from './config.js?v=20261210b';
 
 const EMOTION_META = {
   normal: { label: '🌸 待机中', smile: 0.25, cheek: 0.15, brow: 0, tiltZ: 0, mouthForm: 0.25 },
@@ -165,6 +165,7 @@ export function createLive2DStage({ onTap } = {}) {
   // Real-time animated state
   let targetMouth = 0;
   let smoothMouth = 0;
+  let defaultIdleEmotion = 'normal';
   let currentEmotion = 'normal';
   let emotionTimer = null;
   let svgReactTimer = null;
@@ -486,7 +487,7 @@ export function createLive2DStage({ onTap } = {}) {
       }
 
       loadingEl.hidden = true;
-      setEmotion('happy', 2600);
+      setEmotion(defaultIdleEmotion === 'sleepy' ? 'sleepy' : 'happy', defaultIdleEmotion === 'sleepy' ? 0 : 2600);
     } catch (err) {
       console.warn('[Live2D] Load failed, falling back to SVG:', err);
       if (seq === loadSeq) {
@@ -530,10 +531,20 @@ export function createLive2DStage({ onTap } = {}) {
       }
     }
 
-    if (autoResetMs > 0 && key !== 'normal') {
+    if (autoResetMs > 0 && key !== defaultIdleEmotion) {
       emotionTimer = setTimeout(() => {
-        setEmotion('normal', 0);
+        setEmotion(defaultIdleEmotion, 0);
       }, autoResetMs);
+    }
+  }
+
+  function setDefaultIdleEmotion(emotion = 'normal') {
+    const next = EMOTION_META[emotion] ? emotion : 'normal';
+    const prev = defaultIdleEmotion;
+    defaultIdleEmotion = next;
+    // Update immediately when currently resting in idle (no transient emotion timer active)
+    if (!emotionTimer && (currentEmotion === prev || currentEmotion === 'normal' || currentEmotion === 'sleepy')) {
+      setEmotion(defaultIdleEmotion, 0);
     }
   }
 
@@ -810,8 +821,9 @@ export function createLive2DStage({ onTap } = {}) {
     loadModel,
     setMouthOpen,
     setEmotion,
+    setDefaultIdleEmotion,
     triggerMotion,
     setStageAura,
-    getState: () => ({ currentEmotion, isFallbackSvg, activePresetKey, activeCustomUrl }),
+    getState: () => ({ currentEmotion, defaultIdleEmotion, isFallbackSvg, activePresetKey, activeCustomUrl }),
   };
 }

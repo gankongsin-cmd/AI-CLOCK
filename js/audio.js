@@ -1,4 +1,4 @@
-import { getEffectiveAudioKey } from './config.js';
+import { getEffectiveAudioKey } from './config.js?v=20261210b';
 
 const TTS_TIMEOUT_MS = 16000;
 
