@@ -367,8 +367,29 @@ html[data-low-power="true"] .ambient-bg {
   50% { opacity: 0.35; }
 }
 
-.clock-seconds {
+.clock-side {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 0.08em;
   margin-left: 0.16em;
+  line-height: 1;
+}
+
+.clock-period {
+  font-size: 0.25em;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.03em;
+  text-transform: lowercase;
+}
+
+.clock-period[hidden] {
+  display: none;
+}
+
+.clock-seconds {
   font-size: 0.31em;
   font-weight: 600;
   color: var(--muted);

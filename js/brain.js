@@ -5,7 +5,7 @@ import {
   loadMemoryState,
   saveMemoryState,
 } from './config.js';
-import { getChineseNowSummary, isBirthdayToday } from './clock.js';
+import { formatChineseClockPhrase, getChineseNowSummary, isBirthdayToday } from './clock.js';
 
 const LLM_TIMEOUT_MS = 18000;
 const VALID_EMOTIONS = new Set(['happy', 'shy', 'surprised', 'thinking', 'sleepy', 'sad', 'normal']);
@@ -75,7 +75,7 @@ function buildSystemPrompt(cfg, memoryState) {
   }
 
   parts.push(`你的名字是：${name}。请称呼对方为「${master}」。`);
-  parts.push(`当前真实时间：${getChineseNowSummary()}。`);
+  parts.push(`当前真实时间：${getChineseNowSummary(cfg.timeFormat)}。`);
 
   const gapHint = formatTimeGapHint(memoryState.updatedAt);
   if (gapHint) {
@@ -126,8 +126,6 @@ function buildDemoReply(userText, cfg) {
   const name = cfg.name || '爱莉';
   const master = cfg.masterName || '主人';
   const now = new Date();
-  const hh = String(now.getHours()).padStart(2, '0');
-  const mm = String(now.getMinutes()).padStart(2, '0');
   const t = userText.trim();
 
   // Demo support for voice "记住..." command
@@ -143,7 +141,7 @@ function buildDemoReply(userText, cfg) {
     return `[happy] ${master}生日快乐呀！${name}祝你每天都开开心心、顺顺利利哦！`;
   }
   if (/几点|时间|日期|星期/.test(t)) {
-    return `[happy] 现在是 ${hh} 点 ${mm} 分啦，${getChineseNowSummary()}，${master}记得照顾好自己哦！`;
+    return `[happy] 现在是${formatChineseClockPhrase(now, cfg.timeFormat)}啦，${getChineseNowSummary(cfg.timeFormat)}，${master}记得照顾好自己哦！`;
   }
   if (/早安|早上好/.test(t)) {
     return `[happy] ${master}早安呀！今天 ${name} 也会乖乖在桌面上陪你一整天呢！`;

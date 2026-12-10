@@ -64,7 +64,7 @@
           </div>
 
           <time id="clock-time" class="clock-digits" datetime="00:00">
-            <span id="clock-hours">00</span><span class="clock-colon" aria-hidden="true">:</span><span id="clock-minutes">00</span><span id="clock-seconds" class="clock-seconds">00</span>
+            <span id="clock-hours">12</span><span class="clock-colon" aria-hidden="true">:</span><span id="clock-minutes">00</span><span class="clock-side"><span id="clock-period" class="clock-period">am</span><span id="clock-seconds" class="clock-seconds">00</span></span>
           </time>
 
           <div class="meta-row">
@@ -250,6 +250,13 @@
                 <option value="sakura">樱花夜空（柔和粉紫）</option>
                 <option value="daylight">晨光素雅（浅色桌搭）</option>
                 <option value="auto">跟随系统深浅色</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>时间格式</span>
+              <select id="cfg-time-format">
+                <option value="12h">12 小时制（如 1:00 pm）</option>
+                <option value="24h">24 小时制（如 13:00）</option>
               </select>
             </label>
             <label class="field checkbox-field">

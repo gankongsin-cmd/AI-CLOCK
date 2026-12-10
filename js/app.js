@@ -9,7 +9,7 @@ import {
   sanitizeFixedMemories,
   saveConfig,
 } from './config.js';
-import { createClockController, isBirthdayToday } from './clock.js';
+import { createClockController, formatChineseClockPhrase, isBirthdayToday } from './clock.js';
 import { createLive2DStage } from './live2d.js';
 import { createAudioEngine } from './audio.js';
 import { createHandsFreeListener } from './listener.js';
@@ -152,7 +152,7 @@ const contextMemoryMeta = document.getElementById('context-memory-meta');
 const btnClearContext = document.getElementById('btn-clear-context');
 
 // Controllers
-const clock = createClockController();
+const clock = createClockController(config.timeFormat);
 const audio = createAudioEngine();
 const brain = createBrainController(config);
 
@@ -259,6 +259,7 @@ function applyAppearance(cfg) {
   document.documentElement.dataset.theme = cfg.theme || 'midnight';
   document.documentElement.dataset.lowPower = String(Boolean(cfg.lowPower));
   perfBadge.textContent = cfg.lowPower ? '2GB 省电' : '标准画质';
+  clock.setFormat(cfg.timeFormat);
 
   const llmOk = hasCloudLlm(cfg);
   const sttMode = resolveSttMode(cfg);
@@ -463,12 +464,10 @@ btnGreet.addEventListener('click', async () => {
   wakeOverlay.hidden = true;
   await audio.unlock();
   const master = config.masterName || '主人';
-  const now = new Date();
-  const hh = String(now.getHours()).padStart(2, '0');
-  const mm = String(now.getMinutes()).padStart(2, '0');
+  const timePhrase = formatChineseClockPhrase(new Date(), config.timeFormat);
   const text = isBirthdayToday(config.masterBirthday)
-    ? `现在是${hh}点${mm}分啦，祝${master}生日快乐！今天也要超级开心哦！`
-    : `现在是${hh}点${mm}分啦，${master}今天过得开心吗？有事随时叫我哦！`;
+    ? `现在是${timePhrase}啦，祝${master}生日快乐！今天也要超级开心哦！`
+    : `现在是${timePhrase}啦，${master}今天过得开心吗？有事随时叫我哦！`;
   await speakDirect(text, 'happy');
 });
 
@@ -497,6 +496,7 @@ const fieldIds = {
   modelPreset: 'cfg-model-preset',
   customModelUrl: 'cfg-custom-model-url',
   theme: 'cfg-theme',
+  timeFormat: 'cfg-time-format',
   lowPower: 'cfg-low-power',
   masterName: 'cfg-master-name',
   masterBirthday: 'cfg-master-birthday',
@@ -600,6 +600,7 @@ function populateSettingsForm(cfg) {
   el(fieldIds.modelPreset).value = cfg.modelPreset;
   el(fieldIds.customModelUrl).value = cfg.customModelUrl;
   el(fieldIds.theme).value = cfg.theme;
+  el(fieldIds.timeFormat).value = cfg.timeFormat;
   el(fieldIds.lowPower).checked = Boolean(cfg.lowPower);
 
   el(fieldIds.masterName).value = cfg.masterName;
@@ -649,6 +650,7 @@ function readSettingsForm() {
     modelPreset: el(fieldIds.modelPreset).value,
     customModelUrl: el(fieldIds.customModelUrl).value.trim(),
     theme: el(fieldIds.theme).value,
+    timeFormat: el(fieldIds.timeFormat).value,
     lowPower: el(fieldIds.lowPower).checked,
     masterName: el(fieldIds.masterName).value.trim() || DEFAULT_CONFIG.masterName,
     masterBirthday: el(fieldIds.masterBirthday).value.trim(),

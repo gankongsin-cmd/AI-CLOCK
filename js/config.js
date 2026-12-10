@@ -58,6 +58,7 @@ export const DEFAULT_CONFIG = {
   modelPreset: 'angel',
   customModelUrl: '',
   theme: 'midnight',
+  timeFormat: '12h', // '12h' | '24h'
   lowPower: true,
 
   // Master Profile & Memory
@@ -116,6 +117,7 @@ export function sanitizeFixedMemories(list) {
 function normalizeConfig(raw) {
   const merged = { ...DEFAULT_CONFIG, ...(raw || {}) };
   merged.name = String(merged.name || '').trim() || DEFAULT_CONFIG.name;
+  merged.timeFormat = merged.timeFormat === '24h' ? '24h' : '12h';
   merged.masterName = String(merged.masterName || '').trim() || DEFAULT_CONFIG.masterName;
   merged.masterBirthday = String(merged.masterBirthday || '').trim();
   merged.masterBio = String(merged.masterBio || '').trim();
