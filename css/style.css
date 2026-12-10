@@ -313,25 +313,27 @@ html[data-low-power="true"] .ambient-bg {
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1.18fr) minmax(260px, 1.02fr);
-  gap: 14px;
-  padding: 6px 26px 20px;
+  gap: 6px;
+  padding: 6px 26px 20px 20px;
   align-items: stretch;
 }
 
-/* Left Column: Clean Centered Desk Clock + Subtle Mic Meter */
+/* Left Column: Maximized Desk Clock + Optional Mic Meter */
 .clock-pane {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: clamp(22px, 4.5vh, 46px);
   min-height: 0;
-  padding: 8px 8px 6px 6px;
+  padding: 4px 4px 6px 2px;
 }
 
 .clock-block {
+  width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: clamp(14px, 2.8vh, 28px);
   transition: transform 2s ease;
 }
 
@@ -339,8 +341,8 @@ html[data-low-power="true"] .ambient-bg {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 9px;
-  font-size: clamp(1.02rem, 2.15vw, 1.35rem);
+  gap: 10px;
+  font-size: clamp(1.22rem, 2.8vw, 2.3rem);
   color: var(--muted);
   font-weight: 500;
 }
@@ -358,15 +360,25 @@ html[data-low-power="true"] .ambient-bg {
   display: inline-flex;
   align-items: baseline;
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
-  letter-spacing: -0.04em;
-  line-height: 0.94;
-  font-size: clamp(4.8rem, 13.2vw, 10.4rem);
+  font-weight: 800;
+  letter-spacing: -0.055em;
+  line-height: 0.9;
+  white-space: nowrap;
+  font-size: clamp(5.2rem, 17.2vw, 18.5rem);
   color: var(--text);
 }
 
+@supports (width: 1cqi) {
+  .date-row {
+    font-size: clamp(1.22rem, min(5.2cqi, 4.4dvh), 2.5rem);
+  }
+  .clock-digits {
+    font-size: clamp(5.2rem, min(32.5cqi, 44dvh), 20rem);
+  }
+}
+
 .clock-colon {
-  margin: 0 0.04em;
+  margin: 0 0.02em;
   color: var(--accent);
   animation: colonPulse 2s steps(2, start) infinite;
 }
@@ -383,7 +395,7 @@ html[data-low-power="true"] .ambient-bg {
   justify-content: flex-end;
   align-self: flex-end;
   gap: 0.08em;
-  margin-left: 0.16em;
+  margin-left: 0.13em;
   padding-bottom: 0.06em;
   line-height: 1;
 }
@@ -1110,7 +1122,7 @@ html[data-low-power="false"] dialog::backdrop {
     padding-top: 10px;
   }
   .clock-digits {
-    font-size: clamp(3.8rem, 17vw, 6rem);
+    font-size: clamp(3.8rem, min(28cqi, 17vw), 6.4rem);
   }
 }
 
