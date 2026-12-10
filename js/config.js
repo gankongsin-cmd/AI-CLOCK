@@ -93,11 +93,14 @@ export const DEFAULT_CONFIG = {
     '你是住在桌面上的元气可爱、软萌贴心的二次元看板娘。说话自然简短（每次回复尽量控制在 1~3 句、45 字以内，适合语音播报），语气轻快甜美，偶尔用“呀、呢、啦、嘿嘿”，绝不使用 Markdown 符号、星号或表情符号。每次回复的最开头必须带上且仅带一个情绪标签：[happy]、[shy]、[surprised]、[thinking]、[sleepy]、[sad] 或 [normal]。',
 
   // Cute Chinese TTS
-  ttsProvider: 'siliconflow', // siliconflow | browser | openai
+  ttsProvider: 'siliconflow', // siliconflow | azure | browser | openai
   ttsVoice: 'FunAudioLLM/CosyVoice2-0.5B:diana',
   ttsCustomVoice: '',
   ttsCustomUrl: 'https://api.siliconflow.cn/v1/audio/speech',
   audioKey: '',
+  azureKey: '',
+  azureRegion: 'southeastasia',
+  azureVoice: 'zh-CN-XiaoyiNeural',
   ttsSpeed: 1.08,
   ttsPitch: 1.22,
 
@@ -138,6 +141,9 @@ function normalizeConfig(raw) {
   const lon = Number(merged.weatherLon);
   merged.weatherLat = Number.isFinite(lat) && lat >= -90 && lat <= 90 ? lat : DEFAULT_CONFIG.weatherLat;
   merged.weatherLon = Number.isFinite(lon) && lon >= -180 && lon <= 180 ? lon : DEFAULT_CONFIG.weatherLon;
+  merged.azureRegion = String(merged.azureRegion || '').trim() || DEFAULT_CONFIG.azureRegion;
+  merged.azureVoice = String(merged.azureVoice || '').trim() || DEFAULT_CONFIG.azureVoice;
+  merged.azureKey = String(merged.azureKey || '').trim();
   merged.masterName = String(merged.masterName || '').trim() || DEFAULT_CONFIG.masterName;
   merged.masterBirthday = String(merged.masterBirthday || '').trim();
   merged.masterBio = String(merged.masterBio || '').trim();

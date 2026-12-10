@@ -4,8 +4,8 @@ import {
   hasCloudLlm,
   loadMemoryState,
   saveMemoryState,
-} from './config.js?v=20261210d';
-import { formatChineseClockPhrase, getChineseNowSummary, isBirthdayToday } from './clock.js?v=20261210d';
+} from './config.js?v=20261210f';
+import { formatChineseClockPhrase, getChineseNowSummary, isBirthdayToday } from './clock.js?v=20261210f';
 
 const LLM_TIMEOUT_MS = 18000;
 const VALID_EMOTIONS = new Set(['happy', 'shy', 'surprised', 'thinking', 'sleepy', 'sad', 'normal']);

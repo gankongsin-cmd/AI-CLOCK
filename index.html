@@ -11,7 +11,7 @@
   <title>Airi Clock · 桌面萌妹语音时钟</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./css/style.css?v=20261210e">
+  <link rel="stylesheet" href="./css/style.css?v=20261210f">
 </head>
 <body>
   <div id="app" class="desk-shell">
@@ -425,17 +425,18 @@
 
         <!-- 5. Cute Chinese TTS -->
         <fieldset class="setting-group">
-          <legend>5. 可爱中文语音合成（TTS）</legend>
+          <legend>5. 可爱中文情绪语音合成（TTS）</legend>
           <div class="field-grid">
             <label class="field">
               <span>TTS 引擎</span>
               <select id="cfg-tts-provider">
-                <option value="siliconflow">硅基流动 CosyVoice2 可爱中文女声（推荐）</option>
-                <option value="browser">浏览器自带中文女声（免 Key · 自动可爱调音）</option>
+                <option value="siliconflow">硅基流动 CosyVoice2（情绪指令 · 推荐）</option>
+                <option value="azure">微软 Azure 免费层 F0（正版晓伊/晓晓 · SSML 情绪 · 50万字/月免费）</option>
+                <option value="browser">浏览器自带中文女声（免 Key · 随情绪自动调音）</option>
                 <option value="openai">通用 OpenAI / 自建 Edge-TTS 兼容接口</option>
               </select>
             </label>
-            <label class="field">
+            <label class="field" id="cfg-tts-voice-wrap">
               <span>音色选择</span>
               <select id="cfg-tts-voice">
                 <option value="FunAudioLLM/CosyVoice2-0.5B:diana">Diana · 欢快元气少女（最可爱推荐）</option>
@@ -445,6 +446,23 @@
                 <option value="custom">自定义音色 ID / 克隆音色 URI</option>
               </select>
             </label>
+            <label class="field" id="cfg-azure-voice-wrap" hidden>
+              <span>Azure 情绪音色</span>
+              <select id="cfg-azure-voice">
+                <option value="zh-CN-XiaoyiNeural">晓伊 XiaoyiNeural（活泼可爱少女 · 9种情绪 · 推荐）</option>
+                <option value="zh-CN-XiaoxiaoNeural">晓晓 XiaoxiaoNeural（甜美多变 · 情绪最全）</option>
+                <option value="zh-CN-XiaoshuangNeural">晓双 XiaoshuangNeural（软萌少女/童声感）</option>
+                <option value="zh-CN-XiaomengNeural">晓梦 XiaomengNeural（轻柔甜美女声）</option>
+              </select>
+            </label>
+            <label class="field" id="cfg-azure-region-wrap" hidden>
+              <span>Azure 区域（马来西亚推荐新加坡节点）</span>
+              <input id="cfg-azure-region" type="text" placeholder="southeastasia">
+            </label>
+            <label class="field field-full" id="cfg-azure-key-wrap" hidden>
+              <span>Azure Speech Key（F0 免费层密钥，仅保存在本机）</span>
+              <input id="cfg-azure-key" type="password" placeholder="粘贴 Azure 语音资源的 KEY 1">
+            </label>
             <label class="field field-full" id="cfg-tts-custom-voice-wrap" hidden>
               <span>自定义音色名称 / URI（如 zh-CN-XiaoyiNeural 或 speech:...）</span>
               <input id="cfg-tts-custom-voice" type="text" placeholder="FunAudioLLM/CosyVoice2-0.5B:diana">
@@ -453,7 +471,7 @@
               <span>自定义 TTS 接口地址（/v1/audio/speech）</span>
               <input id="cfg-tts-url" type="url" placeholder="https://api.siliconflow.cn/v1/audio/speech">
             </label>
-            <label class="field field-full">
+            <label class="field field-full" id="cfg-audio-key-wrap">
               <span>语音 API Key（若使用硅基流动大脑 Key 可留空自动复用）</span>
               <input id="cfg-audio-key" type="password" placeholder="硅基流动 / TTS API Key（留空自动尝试复用硅基流动 Key）">
             </label>
@@ -467,7 +485,7 @@
             </label>
           </div>
           <div class="inline-actions">
-            <button type="button" id="btn-test-tts" class="secondary-btn small-btn">🔊 试听当前可爱语音</button>
+            <button type="button" id="btn-test-tts" class="secondary-btn small-btn">🔊 试听当前情绪语音</button>
           </div>
         </fieldset>
 
@@ -518,6 +536,6 @@
   <script src="https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/pixi.js@6.5.10/dist/browser/pixi.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js" defer></script>
-  <script type="module" src="./js/app.js?v=20261210e"></script>
+  <script type="module" src="./js/app.js?v=20261210f"></script>
 </body>
 </html>

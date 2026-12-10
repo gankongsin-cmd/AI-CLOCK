@@ -1,4 +1,4 @@
-import { MODEL_PRESETS } from './config.js?v=20261210d';
+import { MODEL_PRESETS } from './config.js?v=20261210f';
 
 const EMOTION_META = {
   normal: { label: '🌸 待机中', smile: 0.25, cheek: 0.15, brow: 0, tiltZ: 0, mouthForm: 0.25 },

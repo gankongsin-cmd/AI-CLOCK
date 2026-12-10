@@ -6,18 +6,18 @@ import {
   resolveSttMode,
   sanitizeFixedMemories,
   saveConfig,
-} from './config.js?v=20261210d';
+} from './config.js?v=20261210f';
 import {
   createClockController,
   formatChineseClockPhrase,
   isBirthdayToday,
   isWithinNightWindow,
-} from './clock.js?v=20261210d';
-import { createLive2DStage } from './live2d.js?v=20261210d';
-import { createAudioEngine } from './audio.js?v=20261210d';
-import { createHandsFreeListener } from './listener.js?v=20261210d';
-import { createBrainController } from './brain.js?v=20261210d';
-import { createWeatherController, geocodeCity } from './weather.js?v=20261210e';
+} from './clock.js?v=20261210f';
+import { createLive2DStage } from './live2d.js?v=20261210f';
+import { createAudioEngine } from './audio.js?v=20261210f';
+import { createHandsFreeListener } from './listener.js?v=20261210f';
+import { createBrainController } from './brain.js?v=20261210f';
+import { createWeatherController, geocodeCity } from './weather.js?v=20261210f';
 
 const BODY_TAP_LINES = {
   head_pat: {
@@ -392,6 +392,7 @@ async function speakDirect(text, emotion = 'happy', badgeOverride = '', angelOve
 
   try {
     await audio.speak(text, config, {
+      emotion,
       onMouth: (level) => stage.setMouthOpen(level),
       onFallbackNotice: (notice) => showModeAlert(notice, 6000),
     });
@@ -439,6 +440,7 @@ async function handleUserUtterance(userText) {
 
     setVisualState('speaking', `${config.name || '爱莉'} 正在回应...`);
     await audio.speak(text, config, {
+      emotion,
       onMouth: (level) => stage.setMouthOpen(level),
       onFallbackNotice: (notice) => showModeAlert(notice, 6000),
     });
@@ -619,6 +621,9 @@ const fieldIds = {
   ttsCustomVoice: 'cfg-tts-custom-voice',
   ttsCustomUrl: 'cfg-tts-url',
   audioKey: 'cfg-audio-key',
+  azureKey: 'cfg-azure-key',
+  azureRegion: 'cfg-azure-region',
+  azureVoice: 'cfg-azure-voice',
   ttsSpeed: 'cfg-tts-speed',
   ttsPitch: 'cfg-tts-pitch',
   sttProvider: 'cfg-stt-provider',
@@ -693,8 +698,16 @@ function syncConditionalSettingsFields() {
   el('cfg-weather-lat-wrap').hidden = weatherDisabled;
   el('cfg-weather-lon-wrap').hidden = weatherDisabled;
   el('cfg-llm-url-wrap').hidden = el('cfg-llm-provider').value !== 'custom';
-  el('cfg-tts-custom-voice-wrap').hidden = el('cfg-tts-voice').value !== 'custom';
-  el('cfg-tts-url-wrap').hidden = el('cfg-tts-provider').value !== 'openai';
+  const ttsProvider = el('cfg-tts-provider').value;
+  const isAzure = ttsProvider === 'azure';
+  const isBrowserTts = ttsProvider === 'browser';
+  el('cfg-tts-voice-wrap').hidden = isAzure || isBrowserTts;
+  el('cfg-tts-custom-voice-wrap').hidden = isAzure || isBrowserTts || el('cfg-tts-voice').value !== 'custom';
+  el('cfg-tts-url-wrap').hidden = ttsProvider !== 'openai';
+  el('cfg-audio-key-wrap').hidden = isAzure || isBrowserTts;
+  el('cfg-azure-voice-wrap').hidden = !isAzure;
+  el('cfg-azure-region-wrap').hidden = !isAzure;
+  el('cfg-azure-key-wrap').hidden = !isAzure;
   el('cfg-groq-key-wrap').hidden = el('cfg-stt-provider').value !== 'groq';
 
   el('out-context-turns').textContent = String(el('cfg-context-turns').value);
@@ -743,6 +756,9 @@ function populateSettingsForm(cfg) {
   el(fieldIds.ttsCustomVoice).value = cfg.ttsCustomVoice;
   el(fieldIds.ttsCustomUrl).value = cfg.ttsCustomUrl;
   el(fieldIds.audioKey).value = cfg.audioKey;
+  el(fieldIds.azureKey).value = cfg.azureKey;
+  el(fieldIds.azureRegion).value = cfg.azureRegion;
+  el(fieldIds.azureVoice).value = cfg.azureVoice;
   el(fieldIds.ttsSpeed).value = cfg.ttsSpeed;
   el(fieldIds.ttsPitch).value = cfg.ttsPitch;
   el(fieldIds.sttProvider).value = cfg.sttProvider;
@@ -796,6 +812,9 @@ function readSettingsForm() {
     ttsCustomVoice: el(fieldIds.ttsCustomVoice).value.trim(),
     ttsCustomUrl: el(fieldIds.ttsCustomUrl).value.trim(),
     audioKey: el(fieldIds.audioKey).value.trim(),
+    azureKey: el(fieldIds.azureKey).value.trim(),
+    azureRegion: el(fieldIds.azureRegion).value.trim() || DEFAULT_CONFIG.azureRegion,
+    azureVoice: el(fieldIds.azureVoice).value,
     ttsSpeed: Number(el(fieldIds.ttsSpeed).value) || 1.08,
     ttsPitch: Number(el(fieldIds.ttsPitch).value) || 1.22,
     sttProvider: el(fieldIds.sttProvider).value,
@@ -908,9 +927,10 @@ btnTestTts.addEventListener('click', async () => {
   btnTestTts.textContent = '🔊 正在试听...';
   try {
     await audio.speak(
-      `${draft.masterName}你好呀，我是${draft.name}，这个声音听起来可爱吗？`,
+      `${draft.masterName}你好呀！我是${draft.name}，今天也超级开心能陪着你，这个声音听起来可爱吗？`,
       draft,
       {
+        emotion: 'happy',
         onMouth: (v) => stage.setMouthOpen(v),
         ignoreMute: true,
       }
@@ -918,7 +938,7 @@ btnTestTts.addEventListener('click', async () => {
   } finally {
     stage.setMouthOpen(0);
     btnTestTts.disabled = false;
-    btnTestTts.textContent = '🔊 试听当前可爱语音';
+    btnTestTts.textContent = '🔊 试听当前情绪语音';
     if (wasActiveAndUnpaused && !busy) {
       listener.setPaused(false);
     }
