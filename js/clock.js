@@ -14,6 +14,20 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
+export function getTodayMonthDay() {
+  const now = new Date();
+  return `${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+}
+
+export function isBirthdayToday(birthdayStr) {
+  const raw = String(birthdayStr || '').trim();
+  if (!raw) return false;
+  const match = raw.match(/(\d{1,2})[-/.月](\d{1,2})/);
+  if (!match) return false;
+  const mmdd = `${pad2(Number(match[1]))}-${pad2(Number(match[2]))}`;
+  return mmdd === getTodayMonthDay();
+}
+
 export function getChineseNowSummary() {
   const now = new Date();
   const y = now.getFullYear();
@@ -36,7 +50,8 @@ export function createClockController() {
   const elDriftBox = document.getElementById('clock-drift-box');
 
   let lastMinuteKey = '';
-  let timerId = null;
+  let running = false;
+  let tickTimerId = null;
   let driftTimerId = null;
   let driftIndex = 0;
 
@@ -74,13 +89,21 @@ export function createClockController() {
     }
   }
 
-  function start() {
-    tick();
-    const alignDelay = 1000 - (Date.now() % 1000);
-    setTimeout(() => {
+  function scheduleNextTick() {
+    if (!running) return;
+    const alignDelay = Math.max(20, 1000 - (Date.now() % 1000) + 5);
+    tickTimerId = window.setTimeout(() => {
+      if (!running) return;
       tick();
-      timerId = window.setInterval(tick, 1000);
+      scheduleNextTick();
     }, alignDelay);
+  }
+
+  function start() {
+    stop();
+    running = true;
+    tick();
+    scheduleNextTick();
 
     driftTimerId = window.setInterval(() => {
       driftIndex = (driftIndex + 1) % DRIFT_OFFSETS.length;
@@ -92,8 +115,15 @@ export function createClockController() {
   }
 
   function stop() {
-    if (timerId) clearInterval(timerId);
-    if (driftTimerId) clearInterval(driftTimerId);
+    running = false;
+    if (tickTimerId) {
+      clearTimeout(tickTimerId);
+      tickTimerId = null;
+    }
+    if (driftTimerId) {
+      clearInterval(driftTimerId);
+      driftTimerId = null;
+    }
   }
 
   return { start, stop };

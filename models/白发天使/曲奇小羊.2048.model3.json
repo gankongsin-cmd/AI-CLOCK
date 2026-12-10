@@ -1,0 +1,37 @@
+{
+  "Version": 3,
+  "FileReferences": {
+    "Moc": "曲奇小羊.moc3",
+    "Textures": [
+      "曲奇小羊.2048/texture_00.png"
+    ],
+    "Physics": "曲奇小羊.physics3.json",
+    "DisplayInfo": "曲奇小羊.cdi3.json",
+    "Motions": {
+      "Idle": [
+        {
+          "File": "chibang.motion3.json",
+          "FadeInTime": 0.5,
+          "FadeOutTime": 0.5
+        }
+      ]
+    }
+  },
+  "Groups": [
+    {
+      "Target": "Parameter",
+      "Name": "LipSync",
+      "Ids": [
+        "ParamMouthOpenY"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "EyeBlink",
+      "Ids": [
+        "ParamEyeLOpen",
+        "ParamEyeROpen"
+      ]
+    }
+  ]
+}

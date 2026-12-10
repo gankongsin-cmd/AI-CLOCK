@@ -1,29 +1,123 @@
 import {
   DEFAULT_CONFIG,
   LLM_ENDPOINTS,
+  MAX_FIXED_MEMORIES,
   getEffectiveAudioKey,
   hasCloudLlm,
   loadConfig,
-  resetConfig,
   resolveSttMode,
+  sanitizeFixedMemories,
   saveConfig,
 } from './config.js';
-import { createClockController } from './clock.js';
+import { createClockController, isBirthdayToday } from './clock.js';
 import { createLive2DStage } from './live2d.js';
 import { createAudioEngine } from './audio.js';
 import { createHandsFreeListener } from './listener.js';
 import { createBrainController } from './brain.js';
 
-const TAP_GREETINGS = [
-  { emotion: 'shy', text: '呀！突然戳我干嘛呀，会害羞的啦~' },
-  { emotion: 'happy', text: '嘿嘿，主人想找我聊天吗？直接开口说话就好哦！' },
-  { emotion: 'happy', text: '我在呢我在呢，桌面小助手随时待命！' },
-  { emotion: 'surprised', text: '呜哇，被你偷袭成功了，快说有什么吩咐吧！' },
-];
+const BODY_TAP_LINES = {
+  head_pat: {
+    normal: [
+      { emotion: 'happy', text: '嘿嘿，被{master}摸头好舒服呀，感觉充满电了呢！' },
+      { emotion: 'shy', text: '嗯嗯~ {master}的手暖暖的，再多摸一会儿也可以哦。' },
+      { emotion: 'happy', text: '哇，是摸头杀！{name}今天也是最乖的桌面小助手哦！' },
+    ],
+    combo: [
+      { emotion: 'shy', text: '呜哇，{master}一直摸头的话，头发都要被揉成小鸟窝啦，嘿嘿~' },
+      { emotion: 'sleepy', text: '唔……被{master}摸得太舒服，都快要眯着眼睛打瞌睡啦~' },
+    ],
+  },
+  cheek: {
+    normal: [
+      { emotion: 'shy', text: '呀！{master}干嘛突然戳我的脸蛋呀，软软的很好捏吗？' },
+      { emotion: 'surprised', text: '呜哇，偷袭脸颊犯规啦！脸都要被{master}戳红了呢！' },
+      { emotion: 'shy', text: '嘿嘿，{master}是不是觉得我脸颊鼓鼓的很可爱呀？' },
+    ],
+    combo: [
+      { emotion: 'shy', text: '喂——{master}别一直戳啦，再戳脸蛋真的要变包子啦！' },
+      { emotion: 'happy', text: '好啦好啦，看在是{master}的份上，今天特许你多捏两下哦！' },
+    ],
+  },
+  hair_side: {
+    normal: [
+      { emotion: 'shy', text: '呀，耳朵旁边好痒呀！{master}不要偷偷碰我头发啦~' },
+      { emotion: 'happy', text: '嘿嘿，是在帮{name}整理刘海吗？{master}真温柔呀！' },
+      { emotion: 'surprised', text: '唔嗯！轻轻撩头发会让我心跳加速的啦！' },
+    ],
+    combo: [
+      { emotion: 'shy', text: '呜哇，耳朵真的超级怕痒的，{master}你肯定是故意的吧！' },
+    ],
+  },
+  shoulder: {
+    normal: [
+      { emotion: 'happy', text: '我在呢我在呢！{master}拍我肩膀是有什么事想聊天吗？' },
+      { emotion: 'surprised', text: '嗯？{master}叫我吗？直接开口说话我就能听到哦！' },
+      { emotion: 'happy', text: '收到召唤！{name}随时在桌面上陪着{master}呢！' },
+    ],
+    combo: [
+      { emotion: 'happy', text: '哈哈，不用一直拍啦{master}，我一直都有乖乖看着你哦！' },
+    ],
+  },
+  wing: {
+    normal: [
+      { emotion: 'shy', text: '呀！小翅膀毛茸茸的很敏感的，{master}轻轻摸就好啦~' },
+      { emotion: 'happy', text: '嘿嘿，天使翅膀是不是软乎乎的？只有{master}才可以碰哦！' },
+      { emotion: 'surprised', text: '呜哇，挠翅膀的话羽毛都要炸开啦！' },
+    ],
+    combo: [
+      { emotion: 'shy', text: '唔~ 一直顺着翅膀毛摸的话，我真的会舒服到飞起来哦{master}！' },
+    ],
+  },
+  chest: {
+    normal: [
+      { emotion: 'shy', text: '呀！{master}不可以乱戳领结啦，会害羞的！' },
+      { emotion: 'surprised', text: '呜哇！突然点哪里呢，{name}都要脸红冒烟啦！' },
+      { emotion: 'shy', text: '喂——这个领结我系了好久的，{master}不许把它弄歪哦！' },
+    ],
+    combo: [
+      { emotion: 'shy', text: '哼！{master}再这样欺负人的话，我可要假装生气三秒钟啦！' },
+      { emotion: 'surprised', text: '呜呜，{master}是大坏蛋，明明知道人家会害羞还一直戳！' },
+    ],
+  },
+  hand: {
+    normal: [
+      { emotion: 'happy', text: '嘿嘿，牵到{master}的手啦！要一直陪着我哦~' },
+      { emotion: 'shy', text: '拉着我的袖子，{master}是在跟我撒娇吗？真可爱呀！' },
+      { emotion: 'happy', text: '和{master}拉钩钩，今天也要开心度过每一分钟哦！' },
+    ],
+    combo: [
+      { emotion: 'shy', text: '唔~ 一直牵着手不放开的话，我会变得更黏人的哦{master}！' },
+    ],
+  },
+  waist: {
+    normal: [
+      { emotion: 'surprised', text: '哈哈哈哈好痒呀！{master}快停手，腰这里最怕痒啦！' },
+      { emotion: 'shy', text: '呀！不要突然戳肚子啦，刚吃饱会笑岔气的！' },
+      { emotion: 'surprised', text: '呜哇，{master}怎么发现我的痒痒肉了，救命呀哈哈！' },
+    ],
+    combo: [
+      { emotion: 'happy', text: '哈哈哈哈投降投降啦！{master}饶命呀，肚子都要笑酸啦！' },
+    ],
+  },
+  skirt: {
+    normal: [
+      { emotion: 'surprised', text: '诶？！{master}不许偷偷扯我的裙角啦！' },
+      { emotion: 'shy', text: '呜哇，抓裙子干嘛呀，真是拿调皮的{master}没办法呢！' },
+    ],
+    combo: [
+      { emotion: 'shy', text: '喂——再扯裙摆的话，我就要把你的小秘密记在小本本里啦！' },
+    ],
+  },
+};
 
 let config = loadConfig();
 let busy = false;
 let wakeLockSentinel = null;
+let lastTapSpeakAt = 0;
+let lastThresholdPct = -1;
+let fallbackNoticeTimer = null;
+let statusFlashTimer = null;
+let draftFixedMemories = [];
 
 // Core DOM nodes
 const stateDot = document.getElementById('state-dot');
@@ -31,10 +125,6 @@ const stateText = document.getElementById('state-text');
 const perfBadge = document.getElementById('perf-badge');
 const modeIndicator = document.getElementById('mode-indicator');
 const wakelockIndicator = document.getElementById('wakelock-indicator');
-const aiSpeakerTag = document.getElementById('ai-speaker-tag');
-const userTranscriptRow = document.getElementById('user-transcript-row');
-const userTranscriptEl = document.getElementById('user-transcript');
-const aiReplyEl = document.getElementById('ai-reply');
 const micIndicator = document.getElementById('mic-indicator');
 const micMeterFill = document.getElementById('mic-meter-fill');
 const micThresholdMark = document.getElementById('mic-threshold-mark');
@@ -50,28 +140,45 @@ const btnGreet = document.getElementById('btn-greet');
 const btnFullscreen = document.getElementById('btn-fullscreen');
 const btnSettings = document.getElementById('btn-settings');
 
-const chatForm = document.getElementById('chat-form');
-const chatInput = document.getElementById('chat-input');
-
 const settingsDialog = document.getElementById('settings-dialog');
-const settingsForm = document.getElementById('settings-form');
 const btnCloseSettings = document.getElementById('btn-close-settings');
+const btnCancelSettings = document.getElementById('btn-cancel-settings');
 const btnResetSettings = document.getElementById('btn-reset-settings');
 const btnTestTts = document.getElementById('btn-test-tts');
+const fixedMemoryListEl = document.getElementById('fixed-memory-list');
+const newMemoryInput = document.getElementById('new-memory-input');
+const btnAddMemory = document.getElementById('btn-add-memory');
+const contextMemoryMeta = document.getElementById('context-memory-meta');
+const btnClearContext = document.getElementById('btn-clear-context');
 
 // Controllers
 const clock = createClockController();
 const audio = createAudioEngine();
-const brain = createBrainController();
-let lastTapAt = 0;
+const brain = createBrainController(config);
+
+function formatLine(template) {
+  return String(template || '')
+    .replaceAll('{master}', config.masterName || '主人')
+    .replaceAll('{name}', config.name || '爱莉');
+}
+
+function pickTapReaction(part, combo) {
+  const bank = BODY_TAP_LINES[part] || BODY_TAP_LINES.shoulder;
+  const pool = combo >= 3 && bank.combo && bank.combo.length > 0 ? bank.combo : bank.normal;
+  const item = pool[Math.floor(Math.random() * pool.length)];
+  return {
+    emotion: item.emotion,
+    text: formatLine(item.text),
+  };
+}
 
 const stage = createLive2DStage({
-  onTap: () => {
+  onTap: ({ part, label, combo, angelOverride }) => {
     const now = Date.now();
-    if (busy || now - lastTapAt < 2500) return;
-    lastTapAt = now;
-    const item = TAP_GREETINGS[Math.floor(Math.random() * TAP_GREETINGS.length)];
-    speakDirect(item.text, item.emotion);
+    if (busy || now - lastTapSpeakAt < 2000) return;
+    lastTapSpeakAt = now;
+    const reaction = pickTapReaction(part, combo);
+    speakDirect(reaction.text, reaction.emotion, label, angelOverride);
   },
 });
 
@@ -79,14 +186,14 @@ const listener = createHandsFreeListener({
   onTranscript: async (text) => {
     await handleUserUtterance(text);
   },
-  onInterim: (interim) => {
-    setUserCaption(interim);
-  },
   onLevel: (rms, threshold) => {
-    const pct = Math.min(100, Math.round((rms / 0.14) * 100));
+    const ratio = Math.min(1, Math.max(0, rms / 0.14));
+    micMeterFill.style.transform = `scaleX(${ratio.toFixed(3)})`;
     const thPct = Math.min(92, Math.max(8, Math.round((threshold / 0.14) * 100)));
-    micMeterFill.style.width = `${pct}%`;
-    micThresholdMark.style.left = `${thPct}%`;
+    if (thPct !== lastThresholdPct) {
+      lastThresholdPct = thPct;
+      micThresholdMark.style.left = `${thPct}%`;
+    }
   },
   onStatus: (state, label) => {
     if (!busy) {
@@ -94,7 +201,6 @@ const listener = createHandsFreeListener({
     }
   },
   onError: (msg) => {
-    setAiCaption(msg);
     setVisualState('sleep', msg);
     syncHandsFreeButton();
   },
@@ -119,19 +225,28 @@ function setVisualState(state, text) {
   }
 }
 
-function setUserCaption(text) {
-  const clean = String(text || '').trim();
-  if (!clean) {
-    userTranscriptRow.classList.add('is-empty');
-    userTranscriptEl.textContent = '';
-  } else {
-    userTranscriptRow.classList.remove('is-empty');
-    userTranscriptEl.textContent = clean;
-  }
+function flashStatusMessage(text, durationMs = 4200) {
+  if (statusFlashTimer) clearTimeout(statusFlashTimer);
+  stateText.textContent = text;
+  statusFlashTimer = setTimeout(() => {
+    statusFlashTimer = null;
+    if (!busy) {
+      if (listener.isActive()) {
+        setVisualState('listening', '免手动监听中 · 随时对我说话');
+      } else {
+        setVisualState('sleep', '待机中 · 点击「开麦」启动免手动监听');
+      }
+    }
+  }, durationMs);
 }
 
-function setAiCaption(text) {
-  aiReplyEl.textContent = text;
+function showTransientModeNotice(notice) {
+  if (fallbackNoticeTimer) clearTimeout(fallbackNoticeTimer);
+  modeIndicator.textContent = notice;
+  fallbackNoticeTimer = setTimeout(() => {
+    fallbackNoticeTimer = null;
+    applyAppearance(config);
+  }, 5500);
 }
 
 function syncHandsFreeButton() {
@@ -144,7 +259,6 @@ function applyAppearance(cfg) {
   document.documentElement.dataset.theme = cfg.theme || 'midnight';
   document.documentElement.dataset.lowPower = String(Boolean(cfg.lowPower));
   perfBadge.textContent = cfg.lowPower ? '2GB 省电' : '标准画质';
-  aiSpeakerTag.textContent = cfg.name || '爱莉';
 
   const llmOk = hasCloudLlm(cfg);
   const sttMode = resolveSttMode(cfg);
@@ -171,38 +285,45 @@ async function requestScreenWakeLock() {
     wakelockIndicator.textContent = '建议在平板开启充电常亮';
     return;
   }
+  if (wakeLockSentinel && !wakeLockSentinel.released) {
+    return;
+  }
   try {
-    wakeLockSentinel = await navigator.wakeLock.request('screen');
+    const sentinel = await navigator.wakeLock.request('screen');
+    wakeLockSentinel = sentinel;
     wakelockIndicator.textContent = '屏幕常亮已开启';
-    wakeLockSentinel.addEventListener('release', () => {
+    sentinel.addEventListener('release', () => {
+      if (wakeLockSentinel === sentinel) {
+        wakeLockSentinel = null;
+      }
       wakelockIndicator.textContent = '屏幕常亮待恢复';
     });
   } catch {
+    wakeLockSentinel = null;
     wakelockIndicator.textContent = '建议在平板开启充电常亮';
   }
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && !wakeLockSentinel && wakeOverlay.hidden) {
+  if (!document.hidden && (!wakeLockSentinel || wakeLockSentinel.released) && wakeOverlay.hidden) {
     requestScreenWakeLock();
   }
 });
 
-async function speakDirect(text, emotion = 'happy') {
+async function speakDirect(text, emotion = 'happy', badgeOverride = '', angelOverride = null) {
   if (busy) return;
   busy = true;
   listener.setPaused(true);
-  stage.setEmotion(emotion, 6000);
-  stage.triggerMotion('TapBody');
-  setAiCaption(text);
+  stage.setEmotion(emotion, 6000, badgeOverride, angelOverride);
+  if (!badgeOverride) {
+    stage.triggerMotion(['TapBody', 'Tap', 'Flick']);
+  }
   setVisualState('speaking', `${config.name || '爱莉'} 正在说话...`);
 
   try {
     await audio.speak(text, config, {
       onMouth: (level) => stage.setMouthOpen(level),
-      onFallbackNotice: (notice) => {
-        modeIndicator.textContent = notice;
-      },
+      onFallbackNotice: showTransientModeNotice,
     });
   } finally {
     busy = false;
@@ -222,29 +343,36 @@ async function handleUserUtterance(userText) {
 
   busy = true;
   listener.setPaused(true);
-  setUserCaption(clean);
   stage.setEmotion('thinking', 0);
   setVisualState('thinking', `${config.name || '爱莉'} 正在思考...`);
 
+  let rememberedNotice = '';
+
   try {
-    const { emotion, text } = await brain.ask(clean, config);
-    setAiCaption(text);
+    const { emotion, text, newMemories } = await brain.ask(clean, config);
+
+    if (config.autoRemember && Array.isArray(newMemories) && newMemories.length > 0) {
+      const merged = sanitizeFixedMemories([...config.fixedMemories, ...newMemories]);
+      if (merged.length > config.fixedMemories.length) {
+        config = saveConfig({ ...config, fixedMemories: merged });
+        rememberedNotice = `已记入固定记忆：${newMemories[0]}`;
+      }
+    }
+
     stage.setEmotion(emotion, 8000);
     if (emotion === 'happy' || emotion === 'surprised' || emotion === 'shy') {
-      stage.triggerMotion('TapBody');
+      stage.triggerMotion(['TapBody', 'Tap', 'Flick']);
     }
 
     setVisualState('speaking', `${config.name || '爱莉'} 正在回应...`);
     await audio.speak(text, config, {
       onMouth: (level) => stage.setMouthOpen(level),
-      onFallbackNotice: (notice) => {
-        modeIndicator.textContent = notice;
-      },
+      onFallbackNotice: showTransientModeNotice,
     });
   } catch (err) {
     console.error('[App] Reply error:', err);
     stage.setEmotion('sad', 5000);
-    setAiCaption(`哎呀出错啦：${err.message || err}`);
+    flashStatusMessage(`出错啦：${err.message || err}`, 5000);
   } finally {
     busy = false;
     stage.setMouthOpen(0);
@@ -253,6 +381,9 @@ async function handleUserUtterance(userText) {
       setVisualState('listening', '免手动监听中 · 随时对我说话');
     } else {
       setVisualState('sleep', '待机中 · 点击「开麦」启动免手动监听');
+    }
+    if (rememberedNotice) {
+      flashStatusMessage(`🧠 ${rememberedNotice}`, 4500);
     }
   }
 }
@@ -263,10 +394,11 @@ async function enableHandsFree() {
   try {
     await listener.start(config);
     syncHandsFreeButton();
+    return true;
   } catch (err) {
     syncHandsFreeButton();
     setVisualState('sleep', `开麦失败：${err.message || err}`);
-    setAiCaption(`无法启动麦克风：${err.message || err}`);
+    return false;
   }
 }
 
@@ -276,18 +408,27 @@ function disableHandsFree() {
   setVisualState('sleep', '已暂停监听 · 点击「开麦」恢复');
 }
 
+function buildWakeGreeting(micReady) {
+  const master = config.masterName || '主人';
+  const name = config.name || '爱莉';
+  const bday = isBirthdayToday(config.masterBirthday) ? `今天还是你的生日呢，生日快乐呀！` : '';
+  if (micReady) {
+    return `${master}好呀！${bday}我是${name}，已经帮你开启免手动监听啦，随时对我说话吧！`;
+  }
+  return `${master}好呀！${bday}我是${name}，麦克风暂时没连上，不过点点我也能陪你玩哦！`;
+}
+
 // ==========================================================================
 // Wake Overlay & Top Bar Events
 // ==========================================================================
 btnStartHandsfree.addEventListener('click', async () => {
   wakeOverlay.hidden = true;
-  await audio.unlock();
-  await requestScreenWakeLock();
-  await speakDirect(
-    `主人好呀！我是${config.name || '爱莉'}，已经帮你开启免手动监听啦，随时对我说话吧！`,
-    'happy'
-  );
-  await enableHandsFree();
+  // Request microphone permission immediately while user gesture is still active
+  const micReady = await enableHandsFree();
+  if (micReady) {
+    listener.setPaused(true);
+  }
+  await speakDirect(buildWakeGreeting(micReady), 'happy');
 });
 
 btnStartSilent.addEventListener('click', async () => {
@@ -321,10 +462,14 @@ btnMute.addEventListener('click', () => {
 btnGreet.addEventListener('click', async () => {
   wakeOverlay.hidden = true;
   await audio.unlock();
-  const h = new Date().getHours();
-  const hh = String(h).padStart(2, '0');
-  const mm = String(new Date().getMinutes()).padStart(2, '0');
-  await speakDirect(`现在是${hh}点${mm}分啦，主人今天过得开心吗？有事随时叫我哦！`, 'happy');
+  const master = config.masterName || '主人';
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const text = isBirthdayToday(config.masterBirthday)
+    ? `现在是${hh}点${mm}分啦，祝${master}生日快乐！今天也要超级开心哦！`
+    : `现在是${hh}点${mm}分啦，${master}今天过得开心吗？有事随时叫我哦！`;
+  await speakDirect(text, 'happy');
 });
 
 btnFullscreen.addEventListener('click', async () => {
@@ -345,34 +490,6 @@ btnSettings.addEventListener('click', () => {
 });
 
 // ==========================================================================
-// Quick Text Chat Form (IME-safe Enter handling per modern-web-guidance)
-// ==========================================================================
-chatInput.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter' && !event.shiftKey) {
-    event.preventDefault();
-    // Block submission while IME composition is active (including Safari keyCode 229)
-    if (event.isComposing || event.keyCode === 229) {
-      return;
-    }
-    if (typeof chatForm.requestSubmit === 'function') {
-      chatForm.requestSubmit();
-    } else {
-      chatForm.dispatchEvent(new Event('submit', { cancelable: true }));
-    }
-  }
-});
-
-chatForm.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const text = chatInput.value.trim();
-  if (!text) return;
-  chatInput.value = '';
-  wakeOverlay.hidden = true;
-  await audio.unlock();
-  await handleUserUtterance(text);
-});
-
-// ==========================================================================
 // Native Settings Modal (<dialog closedby="any"> + fallback)
 // ==========================================================================
 const fieldIds = {
@@ -381,6 +498,13 @@ const fieldIds = {
   customModelUrl: 'cfg-custom-model-url',
   theme: 'cfg-theme',
   lowPower: 'cfg-low-power',
+  masterName: 'cfg-master-name',
+  masterBirthday: 'cfg-master-birthday',
+  masterBio: 'cfg-master-bio',
+  autoRemember: 'cfg-auto-remember',
+  contextTurns: 'cfg-context-turns',
+  persistContext: 'cfg-persist-context',
+  autoSummarize: 'cfg-auto-summarize',
   proxyUrl: 'cfg-proxy-url',
   proxyToken: 'cfg-proxy-token',
   llmProvider: 'cfg-llm-provider',
@@ -404,6 +528,59 @@ const fieldIds = {
 
 const el = (id) => document.getElementById(id);
 
+function renderFixedMemoryList() {
+  fixedMemoryListEl.textContent = '';
+  if (draftFixedMemories.length === 0) {
+    const empty = document.createElement('span');
+    empty.className = 'memory-empty';
+    empty.textContent = '暂无固定记忆，可在下方添加，或直接语音说「记住……」';
+    fixedMemoryListEl.appendChild(empty);
+    return;
+  }
+
+  draftFixedMemories.forEach((text, index) => {
+    const chip = document.createElement('span');
+    chip.className = 'memory-item';
+
+    const span = document.createElement('span');
+    span.className = 'memory-item-text';
+    span.textContent = text;
+    span.title = text;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'memory-remove-btn';
+    btn.setAttribute('aria-label', `删除记忆：${text}`);
+    btn.textContent = '×';
+    btn.addEventListener('click', () => {
+      draftFixedMemories.splice(index, 1);
+      renderFixedMemoryList();
+    });
+
+    chip.appendChild(span);
+    chip.appendChild(btn);
+    fixedMemoryListEl.appendChild(chip);
+  });
+}
+
+function addDraftMemory() {
+  const val = newMemoryInput.value.replace(/\s+/g, ' ').trim().slice(0, 100);
+  if (!val) return;
+  if (draftFixedMemories.length >= MAX_FIXED_MEMORIES) {
+    newMemoryInput.value = '';
+    return;
+  }
+  draftFixedMemories = sanitizeFixedMemories([...draftFixedMemories, val]);
+  newMemoryInput.value = '';
+  renderFixedMemoryList();
+}
+
+function syncContextStatusDisplay() {
+  const snap = brain.getMemorySnapshot();
+  contextMemoryMeta.textContent = `已记住 ${snap.turnCount} 轮对话`;
+  el('cfg-context-summary').value = snap.summary;
+}
+
 function syncConditionalSettingsFields() {
   el('cfg-custom-model-wrap').hidden = el('cfg-model-preset').value !== 'custom';
   el('cfg-llm-url-wrap').hidden = el('cfg-llm-provider').value !== 'custom';
@@ -411,6 +588,7 @@ function syncConditionalSettingsFields() {
   el('cfg-tts-url-wrap').hidden = el('cfg-tts-provider').value !== 'openai';
   el('cfg-groq-key-wrap').hidden = el('cfg-stt-provider').value !== 'groq';
 
+  el('out-context-turns').textContent = String(el('cfg-context-turns').value);
   el('out-tts-speed').textContent = Number(el('cfg-tts-speed').value).toFixed(2);
   el('out-tts-pitch').textContent = Number(el('cfg-tts-pitch').value).toFixed(2);
   el('out-vad-threshold').textContent = Number(el('cfg-vad-threshold').value).toFixed(3);
@@ -423,6 +601,18 @@ function populateSettingsForm(cfg) {
   el(fieldIds.customModelUrl).value = cfg.customModelUrl;
   el(fieldIds.theme).value = cfg.theme;
   el(fieldIds.lowPower).checked = Boolean(cfg.lowPower);
+
+  el(fieldIds.masterName).value = cfg.masterName;
+  el(fieldIds.masterBirthday).value = cfg.masterBirthday;
+  el(fieldIds.masterBio).value = cfg.masterBio;
+  el(fieldIds.autoRemember).checked = cfg.autoRemember !== false;
+  el(fieldIds.contextTurns).value = cfg.contextTurns;
+  el(fieldIds.persistContext).checked = cfg.persistContext !== false;
+  el(fieldIds.autoSummarize).checked = cfg.autoSummarize !== false;
+  draftFixedMemories = [...(cfg.fixedMemories || [])];
+  newMemoryInput.value = '';
+  renderFixedMemoryList();
+
   el(fieldIds.proxyUrl).value = cfg.proxyUrl;
   el(fieldIds.proxyToken).value = cfg.proxyToken;
   el(fieldIds.llmProvider).value = cfg.llmProvider;
@@ -442,16 +632,32 @@ function populateSettingsForm(cfg) {
   el(fieldIds.vadThreshold).value = cfg.vadThreshold;
   el(fieldIds.vadSilenceSec).value = cfg.vadSilenceSec;
   el(fieldIds.groqKey).value = cfg.groqKey;
+
+  syncContextStatusDisplay();
   syncConditionalSettingsFields();
 }
 
 function readSettingsForm() {
+  // Commit any typed but un-clicked memory input smoothly
+  const pendingMem = newMemoryInput.value.replace(/\s+/g, ' ').trim();
+  const memories = pendingMem
+    ? sanitizeFixedMemories([...draftFixedMemories, pendingMem])
+    : sanitizeFixedMemories(draftFixedMemories);
+
   return {
     name: el(fieldIds.name).value.trim() || DEFAULT_CONFIG.name,
     modelPreset: el(fieldIds.modelPreset).value,
     customModelUrl: el(fieldIds.customModelUrl).value.trim(),
     theme: el(fieldIds.theme).value,
     lowPower: el(fieldIds.lowPower).checked,
+    masterName: el(fieldIds.masterName).value.trim() || DEFAULT_CONFIG.masterName,
+    masterBirthday: el(fieldIds.masterBirthday).value.trim(),
+    masterBio: el(fieldIds.masterBio).value.trim(),
+    fixedMemories: memories,
+    autoRemember: el(fieldIds.autoRemember).checked,
+    contextTurns: Number(el(fieldIds.contextTurns).value) || DEFAULT_CONFIG.contextTurns,
+    persistContext: el(fieldIds.persistContext).checked,
+    autoSummarize: el(fieldIds.autoSummarize).checked,
     proxyUrl: el(fieldIds.proxyUrl).value.trim(),
     proxyToken: el(fieldIds.proxyToken).value.trim(),
     llmProvider: el(fieldIds.llmProvider).value,
@@ -483,6 +689,14 @@ function openSettingsModal() {
   }
 }
 
+function closeSettingsModal(reason = 'cancel') {
+  if (typeof settingsDialog.close === 'function') {
+    if (settingsDialog.open) settingsDialog.close(reason);
+  } else {
+    settingsDialog.removeAttribute('open');
+  }
+}
+
 el('cfg-llm-provider').addEventListener('change', () => {
   const p = el('cfg-llm-provider').value;
   if (LLM_ENDPOINTS[p]) {
@@ -493,6 +707,7 @@ el('cfg-llm-provider').addEventListener('change', () => {
 
 for (const id of [
   'cfg-model-preset',
+  'cfg-context-turns',
   'cfg-tts-provider',
   'cfg-tts-voice',
   'cfg-stt-provider',
@@ -505,35 +720,60 @@ for (const id of [
   el(id).addEventListener('change', syncConditionalSettingsFields);
 }
 
-btnCloseSettings.addEventListener('click', () => {
-  settingsDialog.close('cancel');
+btnAddMemory.addEventListener('click', addDraftMemory);
+
+newMemoryInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    if (event.isComposing || event.keyCode === 229) return;
+    addDraftMemory();
+  }
 });
 
+btnClearContext.addEventListener('click', () => {
+  brain.clearContext();
+  syncContextStatusDisplay();
+});
+
+btnCloseSettings.addEventListener('click', () => closeSettingsModal('cancel'));
+btnCancelSettings.addEventListener('click', () => closeSettingsModal('cancel'));
+
+// Reset only form fields; do not wipe localStorage until user confirms Save
 btnResetSettings.addEventListener('click', () => {
-  populateSettingsForm(resetConfig());
+  populateSettingsForm(DEFAULT_CONFIG);
 });
 
 btnTestTts.addEventListener('click', async () => {
   const draft = readSettingsForm();
   await audio.unlock();
+  const wasActiveAndUnpaused = listener.isActive() && !listener.isPaused();
+  if (wasActiveAndUnpaused) {
+    listener.setPaused(true);
+  }
   btnTestTts.disabled = true;
   btnTestTts.textContent = '🔊 正在试听...';
   try {
     await audio.speak(
-      `主人你好呀，我是${draft.name}，这个声音听起来可爱吗？`,
+      `${draft.masterName}你好呀，我是${draft.name}，这个声音听起来可爱吗？`,
       draft,
-      { onMouth: (v) => stage.setMouthOpen(v) }
+      {
+        onMouth: (v) => stage.setMouthOpen(v),
+        ignoreMute: true,
+      }
     );
   } finally {
     stage.setMouthOpen(0);
     btnTestTts.disabled = false;
     btnTestTts.textContent = '🔊 试听当前可爱语音';
+    if (wasActiveAndUnpaused && !busy) {
+      listener.setPaused(false);
+    }
   }
 });
 
 settingsDialog.addEventListener('close', async () => {
   const action = settingsDialog.returnValue;
-  settingsDialog.returnValue = ''; // Reset stale returnValue per modern-web-guidance
+  settingsDialog.returnValue = '';
   if (action !== 'save') return;
 
   const prevModel = config.modelPreset;
@@ -545,7 +785,12 @@ settingsDialog.addEventListener('close', async () => {
   config = saveConfig(readSettingsForm());
   applyAppearance(config);
   listener.updateConfig(config);
-  brain.resetHistory();
+  brain.setSummary(el('cfg-context-summary').value, config);
+  brain.syncPersistence(config);
+
+  const thPct = Math.min(92, Math.max(8, Math.round(((Number(config.vadThreshold) || 0.035) / 0.14) * 100)));
+  lastThresholdPct = thPct;
+  micThresholdMark.style.left = `${thPct}%`;
 
   const needsReloadModel =
     prevModel !== config.modelPreset ||
@@ -577,7 +822,7 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
   });
   settingsDialog.addEventListener('pointerup', (e) => {
     if (pressedOutside && isOutside(e, settingsDialog)) {
-      settingsDialog.close('cancel');
+      closeSettingsModal('cancel');
     }
   });
 }
@@ -587,6 +832,7 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
 // ==========================================================================
 function boot() {
   applyAppearance(config);
+  syncHandsFreeButton();
   clock.start();
   stage.loadModel({
     modelPreset: config.modelPreset,
@@ -596,6 +842,7 @@ function boot() {
 
   // Ensure initial mic threshold marker matches saved config
   const thPct = Math.min(92, Math.max(8, Math.round(((Number(config.vadThreshold) || 0.035) / 0.14) * 100)));
+  lastThresholdPct = thPct;
   micThresholdMark.style.left = `${thPct}%`;
 }
 

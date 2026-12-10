@@ -4,6 +4,21 @@ const TARGET_SAMPLE_RATE = 16000;
 const MAX_UTTERANCE_SEC = 11;
 const MIN_UTTERANCE_SEC = 0.42;
 const PREROLL_CHUNKS = 8;
+const STT_TIMEOUT_MS = 15000;
+const POST_TTS_COOLDOWN_MS = 480;
+
+function fetchWithTimeout(url, options = {}, timeoutMs = STT_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { ...options, signal: controller.signal })
+    .catch((err) => {
+      if (err && err.name === 'AbortError') {
+        throw new Error('云端听写请求超时');
+      }
+      throw err;
+    })
+    .finally(() => clearTimeout(timer));
+}
 
 function downsampleTo16k(float32Buffer, inputSampleRate) {
   if (inputSampleRate === TARGET_SAMPLE_RATE) {
@@ -120,6 +135,7 @@ export function createHandsFreeListener({
   let audioCtx = null;
   let sourceNode = null;
   let processorNode = null;
+  let silentGainNode = null;
   let preRoll = [];
   let speechChunks = [];
   let isCapturing = false;
@@ -127,6 +143,11 @@ export function createHandsFreeListener({
   let lastVoiceTs = 0;
   let ambientFloor = 0.008;
   let transcribing = false;
+  let resumeCooldownUntil = 0;
+  let noiseBackoffUntil = 0;
+  let consecutiveMaxEmptyCount = 0;
+  let captureRmsSum = 0;
+  let captureFrames = 0;
 
   // Browser Web Speech resources
   let recognition = null;
@@ -143,6 +164,14 @@ export function createHandsFreeListener({
         // Ignore
       }
       processorNode = null;
+    }
+    if (silentGainNode) {
+      try {
+        silentGainNode.disconnect();
+      } catch {
+        // Ignore
+      }
+      silentGainNode = null;
     }
     if (sourceNode) {
       try {
@@ -173,6 +202,11 @@ export function createHandsFreeListener({
     preRoll = [];
     speechChunks = [];
     isCapturing = false;
+    captureRmsSum = 0;
+    captureFrames = 0;
+    consecutiveMaxEmptyCount = 0;
+    resumeCooldownUntil = 0;
+    noiseBackoffUntil = 0;
   }
 
   function cleanupWebSpeech() {
@@ -213,7 +247,7 @@ export function createHandsFreeListener({
       const key = sttMode === 'groq' ? (config.groqKey || '').trim() : getEffectiveAudioKey(config);
       if (key) headers.Authorization = `Bearer ${key}`;
 
-      const res = await fetch(`${proxy}/api/stt`, { method: 'POST', headers, body: form });
+      const res = await fetchWithTimeout(`${proxy}/api/stt`, { method: 'POST', headers, body: form });
       if (!res.ok) throw new Error(`云端代理 STT 失败 (${res.status})`);
       const data = await res.json();
       return data.text || '';
@@ -224,7 +258,7 @@ export function createHandsFreeListener({
       if (!key) throw new Error('未填写 Groq API Key');
       form.append('model', 'whisper-large-v3-turbo');
       form.append('language', 'zh');
-      const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      const res = await fetchWithTimeout('https://api.groq.com/openai/v1/audio/transcriptions', {
         method: 'POST',
         headers: { Authorization: `Bearer ${key}` },
         body: form,
@@ -238,7 +272,7 @@ export function createHandsFreeListener({
     const key = getEffectiveAudioKey(config);
     if (!key) throw new Error('未填写硅基流动语音 API Key');
     form.append('model', 'FunAudioLLM/SenseVoiceSmall');
-    const res = await fetch('https://api.siliconflow.cn/v1/audio/transcriptions', {
+    const res = await fetchWithTimeout('https://api.siliconflow.cn/v1/audio/transcriptions', {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}` },
       body: form,
@@ -248,10 +282,13 @@ export function createHandsFreeListener({
     return data.text || '';
   }
 
-  async function finishUtterance() {
+  async function finishUtterance(hitMaxDuration = false) {
     const chunks = speechChunks;
+    const avgRms = captureFrames > 0 ? captureRmsSum / captureFrames : 0;
     speechChunks = [];
     isCapturing = false;
+    captureRmsSum = 0;
+    captureFrames = 0;
 
     const totalSamples = chunks.reduce((acc, c) => acc + c.length, 0);
     const durationSec = totalSamples / TARGET_SAMPLE_RATE;
@@ -270,16 +307,31 @@ export function createHandsFreeListener({
     try {
       const wavBlob = encodeWavBlob(chunks, TARGET_SAMPLE_RATE);
       const rawText = await transcribeCloudWav(wavBlob);
+      // Guard against listener being stopped while cloud STT was in flight
+      if (!active) return;
+
       const filtered = applyWakeWordFilter(rawText, config.wakeWords);
 
       if (filtered) {
+        consecutiveMaxEmptyCount = 0;
         if (typeof onTranscript === 'function') {
           await onTranscript(filtered);
         }
-      } else if (active && !paused && typeof onStatus === 'function') {
-        onStatus('listening', '待机监听中 · 随时对我说话');
+      } else {
+        // Protect against steady fan/TV background noise locking into a 11s STT loop
+        if (hitMaxDuration) {
+          consecutiveMaxEmptyCount += 1;
+          ambientFloor = Math.min(0.085, Math.max(ambientFloor * 1.35, avgRms * 0.85));
+          if (consecutiveMaxEmptyCount >= 2) {
+            noiseBackoffUntil = performance.now() + 3000;
+          }
+        }
+        if (active && !paused && typeof onStatus === 'function') {
+          onStatus('listening', '待机监听中 · 随时对我说话');
+        }
       }
     } catch (err) {
+      if (!active) return;
       console.warn('[Listener] Cloud STT error:', err);
       if (typeof onError === 'function') {
         onError(`语音识别失败：${err.message || err}`);
@@ -317,16 +369,21 @@ export function createHandsFreeListener({
     processorNode = audioCtx.createScriptProcessor(2048, 1, 1);
 
     // Connect through a zero-gain sink to keep ScriptProcessor running without loopback audio
-    const silentGain = audioCtx.createGain();
-    silentGain.gain.value = 0;
+    silentGainNode = audioCtx.createGain();
+    silentGainNode.gain.value = 0;
     sourceNode.connect(processorNode);
-    processorNode.connect(silentGain);
-    silentGain.connect(audioCtx.destination);
+    processorNode.connect(silentGainNode);
+    silentGainNode.connect(audioCtx.destination);
 
     ambientFloor = 0.008;
     preRoll = [];
     speechChunks = [];
     isCapturing = false;
+    captureRmsSum = 0;
+    captureFrames = 0;
+    consecutiveMaxEmptyCount = 0;
+    resumeCooldownUntil = 0;
+    noiseBackoffUntil = 0;
 
     processorNode.onaudioprocess = (event) => {
       if (!active) return;
@@ -340,19 +397,25 @@ export function createHandsFreeListener({
 
       const baseThreshold = Number(config.vadThreshold) || 0.035;
       const effectiveThreshold = Math.max(baseThreshold, ambientFloor * 2.4);
+      const now = performance.now();
+      const gated = paused || transcribing || now < resumeCooldownUntil || now < noiseBackoffUntil;
 
       if (typeof onLevel === 'function') {
-        onLevel(paused || transcribing ? 0 : rms, effectiveThreshold);
+        onLevel(gated ? 0 : rms, effectiveThreshold);
       }
 
-      if (paused || transcribing) {
+      if (gated) {
         isCapturing = false;
         speechChunks = [];
+        captureRmsSum = 0;
+        captureFrames = 0;
+        if (paused || now < resumeCooldownUntil) {
+          preRoll = [];
+        }
         return;
       }
 
       const downsampled = downsampleTo16k(input, audioCtx.sampleRate);
-      const now = performance.now();
 
       if (!isCapturing) {
         // Slowly track room background noise floor
@@ -365,6 +428,8 @@ export function createHandsFreeListener({
           isCapturing = true;
           speechStartTs = now;
           lastVoiceTs = now;
+          captureRmsSum = rms;
+          captureFrames = 1;
           speechChunks = [...preRoll];
           preRoll = [];
           if (typeof onStatus === 'function') {
@@ -373,6 +438,8 @@ export function createHandsFreeListener({
         }
       } else {
         speechChunks.push(downsampled);
+        captureRmsSum += rms;
+        captureFrames += 1;
 
         if (rms >= effectiveThreshold * 0.72) {
           lastVoiceTs = now;
@@ -380,9 +447,10 @@ export function createHandsFreeListener({
 
         const silenceMs = (Number(config.vadSilenceSec) || 1.1) * 1000;
         const elapsedMs = now - speechStartTs;
+        const hitMaxDuration = elapsedMs >= MAX_UTTERANCE_SEC * 1000;
 
-        if (now - lastVoiceTs >= silenceMs || elapsedMs >= MAX_UTTERANCE_SEC * 1000) {
-          finishUtterance();
+        if (now - lastVoiceTs >= silenceMs || hitMaxDuration) {
+          finishUtterance(hitMaxDuration);
         }
       }
     };
@@ -433,8 +501,8 @@ export function createHandsFreeListener({
         }
       }
 
-      if (interimText && typeof onInterim === 'function') {
-        onInterim(interimText);
+      if (interimText) {
+        if (typeof onInterim === 'function') onInterim(interimText);
         if (typeof onLevel === 'function') onLevel(0.065, 0.035);
         if (typeof onStatus === 'function') onStatus('capturing', '正在听你说话...');
       }
@@ -443,6 +511,7 @@ export function createHandsFreeListener({
         pendingFinalText = `${pendingFinalText} ${finalAdded}`.trim();
         if (interimFlushTimer) clearTimeout(interimFlushTimer);
         interimFlushTimer = setTimeout(async () => {
+          if (!active || paused) return;
           const toSend = pendingFinalText;
           pendingFinalText = '';
           if (typeof onLevel === 'function') onLevel(0, 0.035);
@@ -536,9 +605,17 @@ export function createHandsFreeListener({
       if (paused) {
         isCapturing = false;
         speechChunks = [];
+        preRoll = [];
+        captureRmsSum = 0;
+        captureFrames = 0;
         if (typeof onLevel === 'function') onLevel(0, 0.035);
-      } else if (typeof onStatus === 'function') {
-        onStatus('listening', '免手动云端监听中 · 随时对我说话');
+      } else {
+        // Post-TTS echo cooldown prevents tablet speaker reverb from re-triggering VAD
+        preRoll = [];
+        resumeCooldownUntil = performance.now() + POST_TTS_COOLDOWN_MS;
+        if (typeof onStatus === 'function') {
+          onStatus('listening', '免手动云端监听中 · 随时对我说话');
+        }
       }
     }
   }
@@ -548,6 +625,7 @@ export function createHandsFreeListener({
     stop,
     setPaused,
     isActive: () => active,
+    isPaused: () => paused,
     getMode: () => mode,
     updateConfig: (cfg) => {
       config = cfg;

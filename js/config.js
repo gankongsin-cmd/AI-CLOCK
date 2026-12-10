@@ -1,29 +1,44 @@
 export const STORAGE_KEY = 'airi_desk_clock_config_v1';
+export const MEMORY_STORAGE_KEY = 'airi_desk_clock_memory_v1';
+export const MAX_FIXED_MEMORIES = 30;
 
 export const MODEL_PRESETS = {
+  angel: {
+    name: '白发天使 · 曲奇小羊（本地内置）',
+    url: './models/白发天使/曲奇小羊.4096.model3.json',
+    lowPowerUrl: './models/白发天使/曲奇小羊.2048.model3.json',
+    scaleBoost: 1.24,
+    yRatio: 0.05,
+    yZoneOffset: 0.015,
+    profile: 'angel',
+  },
   hiyori: {
     name: 'Hiyori 日和（AIRI 同款）',
     url: 'https://cdn.jsdelivr.net/gh/Live2D/CubismWebSamples@develop/Samples/Resources/Hiyori/Hiyori.model3.json',
     scaleBoost: 1.32,
     yRatio: 0.06,
+    yZoneOffset: 0,
   },
   mao: {
     name: 'Mao 魔法少女（超轻单贴图）',
     url: 'https://cdn.jsdelivr.net/gh/Live2D/CubismWebSamples@develop/Samples/Resources/Mao/Mao.model3.json',
     scaleBoost: 1.18,
     yRatio: 0.07,
+    yZoneOffset: 0.025,
   },
   haru: {
     name: 'Haru 春（温柔学姐）',
     url: 'https://cdn.jsdelivr.net/gh/Live2D/CubismWebSamples@develop/Samples/Resources/Haru/Haru.model3.json',
     scaleBoost: 1.24,
     yRatio: 0.06,
+    yZoneOffset: 0.01,
   },
   svg: {
     name: '极简矢量萌妹（0 WebGL）',
     url: '',
     scaleBoost: 1,
     yRatio: 0,
+    yZoneOffset: 0,
   },
 };
 
@@ -40,10 +55,20 @@ export const LLM_ENDPOINTS = {
 
 export const DEFAULT_CONFIG = {
   name: '爱莉',
-  modelPreset: 'hiyori',
+  modelPreset: 'angel',
   customModelUrl: '',
   theme: 'midnight',
   lowPower: true,
+
+  // Master Profile & Memory
+  masterName: '主人',
+  masterBirthday: '',
+  masterBio: '',
+  fixedMemories: [],
+  autoRemember: true,
+  contextTurns: 8,
+  persistContext: true,
+  autoSummarize: true,
 
   // Optional Cloudflare Worker / local proxy URL (e.g. https://xxx.workers.dev)
   proxyUrl: '',
@@ -55,7 +80,7 @@ export const DEFAULT_CONFIG = {
   llmCustomUrl: '',
   llmKey: '',
   persona:
-    '你是住在主人桌面上的一位元气可爱、软萌贴心的二次元看板娘，名字叫爱莉。说话自然简短（每次回复尽量控制在 1~3 句、45 字以内，适合语音播报），语气轻快甜美，偶尔用“呀、呢、啦、嘿嘿”，绝不使用 Markdown 符号、星号或表情符号。每次回复的最开头必须带上且仅带一个情绪标签：[happy]、[shy]、[surprised]、[thinking]、[sleepy]、[sad] 或 [normal]。',
+    '你是住在桌面上的元气可爱、软萌贴心的二次元看板娘。说话自然简短（每次回复尽量控制在 1~3 句、45 字以内，适合语音播报），语气轻快甜美，偶尔用“呀、呢、啦、嘿嘿”，绝不使用 Markdown 符号、星号或表情符号。每次回复的最开头必须带上且仅带一个情绪标签：[happy]、[shy]、[surprised]、[thinking]、[sleepy]、[sad] 或 [normal]。',
 
   // Cute Chinese TTS
   ttsProvider: 'siliconflow', // siliconflow | browser | openai
@@ -74,25 +99,56 @@ export const DEFAULT_CONFIG = {
   groqKey: '',
 };
 
+export function sanitizeFixedMemories(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const clean = String(item || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_FIXED_MEMORIES) break;
+  }
+  return out;
+}
+
+function normalizeConfig(raw) {
+  const merged = { ...DEFAULT_CONFIG, ...(raw || {}) };
+  merged.name = String(merged.name || '').trim() || DEFAULT_CONFIG.name;
+  merged.masterName = String(merged.masterName || '').trim() || DEFAULT_CONFIG.masterName;
+  merged.masterBirthday = String(merged.masterBirthday || '').trim();
+  merged.masterBio = String(merged.masterBio || '').trim();
+  merged.fixedMemories = sanitizeFixedMemories(merged.fixedMemories);
+  merged.autoRemember = merged.autoRemember !== false;
+  merged.persistContext = merged.persistContext !== false;
+  merged.autoSummarize = merged.autoSummarize !== false;
+  const turns = Number(merged.contextTurns);
+  merged.contextTurns = Number.isFinite(turns)
+    ? Math.max(2, Math.min(20, Math.round(turns)))
+    : DEFAULT_CONFIG.contextTurns;
+  return merged;
+}
+
 export function loadConfig() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_CONFIG };
+    if (!raw) return normalizeConfig(DEFAULT_CONFIG);
     const parsed = JSON.parse(raw);
-    return { ...DEFAULT_CONFIG, ...parsed };
+    return normalizeConfig(parsed);
   } catch {
-    return { ...DEFAULT_CONFIG };
+    return normalizeConfig(DEFAULT_CONFIG);
   }
 }
 
 export function saveConfig(cfg) {
-  const merged = { ...DEFAULT_CONFIG, ...cfg };
+  const normalized = normalizeConfig(cfg);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
   } catch {
     // Ignore storage quota errors in restricted webviews
   }
-  return merged;
+  return normalized;
 }
 
 export function resetConfig() {
@@ -101,19 +157,76 @@ export function resetConfig() {
   } catch {
     // Ignore
   }
-  return { ...DEFAULT_CONFIG };
+  return normalizeConfig(DEFAULT_CONFIG);
+}
+
+export function loadMemoryState() {
+  const empty = { history: [], summary: '', updatedAt: 0 };
+  try {
+    const raw = localStorage.getItem(MEMORY_STORAGE_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    const history = Array.isArray(parsed?.history)
+      ? parsed.history
+          .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+          .map((m) => ({
+            role: m.role,
+            content: m.content.trim(),
+            ts: Number(m.ts) || 0,
+          }))
+          .filter((m) => m.content)
+      : [];
+    const summary = typeof parsed?.summary === 'string' ? parsed.summary.trim().slice(0, 400) : '';
+    const updatedAt = Number(parsed?.updatedAt) || 0;
+    return { history, summary, updatedAt };
+  } catch {
+    return empty;
+  }
+}
+
+export function saveMemoryState(state) {
+  try {
+    localStorage.setItem(
+      MEMORY_STORAGE_KEY,
+      JSON.stringify({
+        history: Array.isArray(state?.history) ? state.history : [],
+        summary: String(state?.summary || '').trim().slice(0, 400),
+        updatedAt: Number(state?.updatedAt) || Date.now(),
+      })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearMemoryState() {
+  try {
+    localStorage.removeItem(MEMORY_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
 }
 
 export function getEffectiveAudioKey(cfg) {
   if (cfg.audioKey && cfg.audioKey.trim()) return cfg.audioKey.trim();
-  if (cfg.llmProvider === 'siliconflow' && cfg.llmKey && cfg.llmKey.trim()) {
+  if (
+    (cfg.llmProvider === 'siliconflow' ||
+      (cfg.llmProvider === 'custom' && /siliconflow\./i.test(cfg.llmCustomUrl || ''))) &&
+    cfg.llmKey &&
+    cfg.llmKey.trim()
+  ) {
     return cfg.llmKey.trim();
   }
   return '';
 }
 
 export function hasCloudLlm(cfg) {
-  return Boolean((cfg.proxyUrl && cfg.proxyUrl.trim()) || (cfg.llmKey && cfg.llmKey.trim()));
+  if (cfg.proxyUrl && cfg.proxyUrl.trim()) return true;
+  if (!cfg.llmKey || !cfg.llmKey.trim()) return false;
+  if (cfg.llmProvider === 'custom' && !(cfg.llmCustomUrl && cfg.llmCustomUrl.trim())) {
+    return false;
+  }
+  return true;
 }
 
 export function resolveSttMode(cfg) {

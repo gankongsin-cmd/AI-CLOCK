@@ -29,7 +29,7 @@
       <nav class="control-strip" aria-label="功能按钮">
         <button id="btn-handsfree" type="button" class="icon-btn" aria-pressed="false" title="开启/暂停免手动监听">
           <span class="btn-icon" aria-hidden="true">🎙️</span>
-          <span class="btn-label">监听</span>
+          <span class="btn-label">开麦</span>
         </button>
         <button id="btn-mute" type="button" class="icon-btn" aria-pressed="false" title="开启/静音语音播报">
           <span class="btn-icon" aria-hidden="true">🔊</span>
@@ -50,10 +50,10 @@
       </nav>
     </header>
 
-    <!-- Main Landscape Split Stage -->
+    <!-- Main Landscape Split Stage (Pure Voice Desk Clock + Live2D Companion) -->
     <main id="desk-stage" class="desk-stage">
-      <!-- Left Column: Clock + Live Subtitles + Voice Meter -->
-      <section class="clock-pane" aria-label="时钟与对话面板">
+      <!-- Left Column: Pure Minimalist Clock + Voice Level Strip -->
+      <section class="clock-pane" aria-label="桌面时钟面板">
         <div id="clock-drift-box" class="clock-block">
           <div class="date-row">
             <span id="date-text" class="date-text">--月--日</span>
@@ -73,20 +73,8 @@
           </div>
         </div>
 
-        <!-- Dialogue Subtitle Card -->
-        <section class="dialogue-panel" aria-live="polite" aria-label="实时对话字幕">
-          <div id="user-transcript-row" class="transcript-row is-empty">
-            <span class="speaker-tag speaker-user">你</span>
-            <p id="user-transcript" class="transcript-text"></p>
-          </div>
-          <div id="ai-reply-row" class="transcript-row">
-            <span id="ai-speaker-tag" class="speaker-tag speaker-ai">爱莉</span>
-            <p id="ai-reply" class="reply-text">主人好呀~ 点一下屏幕唤醒我，之后直接对我说话就能聊天啦！</p>
-          </div>
-        </section>
-
-        <!-- Voice Level Meter + Optional Text Input -->
-        <div class="interaction-bar">
+        <!-- Subtle Pure-Voice Mic Level Meter -->
+        <div class="voice-strip">
           <div class="meter-wrap" title="实时麦克风音量">
             <span id="mic-indicator" class="mic-pill">待唤醒</span>
             <div class="meter-track" aria-hidden="true">
@@ -94,29 +82,17 @@
               <div id="mic-threshold-mark" class="meter-threshold"></div>
             </div>
           </div>
-
-          <form id="chat-form" class="quick-chat-form" autocomplete="off">
-            <label for="chat-input" class="visually-hidden">手动输入消息</label>
-            <input
-              id="chat-input"
-              type="text"
-              class="quick-chat-input"
-              placeholder="也可以打字和她聊天（回车发送）..."
-              maxlength="200"
-            >
-            <button type="submit" id="send-button" class="send-btn">发送</button>
-          </form>
         </div>
       </section>
 
-      <!-- Right Column: Live2D Waifu Stage -->
-      <section id="avatar-pane" class="avatar-pane" aria-label="Live2D 角色舞台">
+      <!-- Right Column: Interactive Multi-Part Live2D Waifu Stage -->
+      <section id="avatar-pane" class="avatar-pane" aria-label="Live2D 角色互动舞台">
         <div id="avatar-aura" class="avatar-aura aura-idle" aria-hidden="true"></div>
         <canvas id="live2d-canvas" class="live2d-canvas" aria-label="Live2D 角色画布"></canvas>
 
-        <!-- Ultra-lightweight SVG Fallback Chibi (shown automatically if WebGL/CDN fails) -->
+        <!-- Ultra-lightweight SVG Fallback Chibi with Multi-Part Tap Zones -->
         <div id="svg-fallback" class="svg-fallback" hidden>
-          <svg viewBox="0 0 260 300" class="chibi-svg" role="img" aria-label="萌妹角色备用形象">
+          <svg viewBox="0 0 260 320" class="chibi-svg" role="img" aria-label="萌妹角色备用形象">
             <defs>
               <radialGradient id="skinGlow" cx="50%" cy="45%" r="55%">
                 <stop offset="0%" stop-color="#fff4ee"/>
@@ -130,36 +106,69 @@
                 <stop offset="0%" stop-color="#5d7cff"/>
                 <stop offset="100%" stop-color="#35469c"/>
               </linearGradient>
+              <linearGradient id="skirtGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#3e4fa8"/>
+                <stop offset="100%" stop-color="#273270"/>
+              </linearGradient>
             </defs>
             <g class="chibi-body-group">
-              <!-- Back Hair -->
-              <path d="M55 110 C42 185 45 245 75 268 L185 268 C215 245 218 185 205 110 C198 48 165 25 130 25 C95 25 62 48 55 110 Z" fill="url(#hairGrad)"/>
-              <!-- Shoulders / Sailor Outfit -->
-              <path d="M78 228 C82 200 105 190 130 190 C155 190 178 200 182 228 L195 288 L65 288 Z" fill="url(#dressGrad)"/>
-              <path d="M102 195 L130 232 L158 195 L146 190 L130 208 L114 190 Z" fill="#ffffff"/>
-              <path d="M123 222 L130 245 L137 222 Z" fill="#ff73a5"/>
-              <!-- Neck -->
-              <rect x="120" y="176" width="20" height="22" rx="8" fill="#ffd9cc"/>
-              <!-- Head -->
-              <ellipse cx="130" cy="126" rx="64" ry="60" fill="url(#skinGlow)"/>
-              <!-- Front Bangs -->
-              <path d="M66 116 C68 58 96 36 130 36 C164 36 192 58 194 116 C182 95 170 84 156 106 C148 82 135 76 125 104 C112 78 96 86 86 108 C76 92 70 102 66 116 Z" fill="url(#hairGrad)"/>
-              <!-- Hair Clip -->
-              <rect x="163" y="77" width="18" height="7" rx="3.5" transform="rotate(20 172 80)" fill="#ffe07d"/>
-              <!-- Blush -->
-              <ellipse id="chibi-blush-l" cx="89" cy="141" rx="11" ry="6" fill="#ff7aa8" opacity="0.42"/>
-              <ellipse id="chibi-blush-r" cx="171" cy="141" rx="11" ry="6" fill="#ff7aa8" opacity="0.42"/>
-              <!-- Eyes -->
-              <g id="chibi-eyes">
-                <ellipse cx="102" cy="126" rx="10" ry="12" fill="#2c2440"/>
-                <circle cx="99" cy="121" r="3.8" fill="#ffffff"/>
-                <circle cx="105" cy="130" r="1.8" fill="#ff9ec4"/>
-                <ellipse cx="158" cy="126" rx="10" ry="12" fill="#2c2440"/>
-                <circle cx="155" cy="121" r="3.8" fill="#ffffff"/>
-                <circle cx="161" cy="130" r="1.8" fill="#ff9ec4"/>
+              <!-- Back Hair (Side Hair / Ears) -->
+              <path data-part="hair_side" d="M52 110 C38 188 42 248 75 272 L185 272 C218 248 222 188 208 110 C200 46 166 22 130 22 C94 22 60 46 52 110 Z" fill="url(#hairGrad)"/>
+
+              <!-- Skirt / Lower Outfit -->
+              <path data-part="skirt" d="M74 266 L186 266 L204 316 L56 316 Z" fill="url(#skirtGrad)"/>
+              <line x1="65" y1="305" x2="195" y2="305" stroke="rgba(255,255,255,0.45)" stroke-width="3" pointer-events="none"/>
+
+              <!-- Waist / Belly -->
+              <path data-part="waist" d="M84 236 L176 236 L184 270 L76 270 Z" fill="url(#dressGrad)"/>
+
+              <!-- Arms / Hands (Left & Right) -->
+              <g data-part="hand">
+                <path d="M80 206 C60 222 52 248 64 266 C72 272 84 266 86 254 L92 224 Z" fill="url(#dressGrad)"/>
+                <circle cx="67" cy="264" r="10" fill="#ffdcd0"/>
+                <path d="M180 206 C200 222 208 248 196 266 C188 272 176 266 174 254 L168 224 Z" fill="url(#dressGrad)"/>
+                <circle cx="193" cy="264" r="10" fill="#ffdcd0"/>
               </g>
+
+              <!-- Shoulders & Neck -->
+              <path data-part="shoulder" d="M78 214 C84 194 106 186 130 186 C154 186 176 194 182 214 L178 238 L82 238 Z" fill="url(#dressGrad)"/>
+              <rect data-part="shoulder" x="120" y="172" width="20" height="22" rx="8" fill="#ffd9cc"/>
+
+              <!-- Chest / Sailor Collar & Ribbon -->
+              <g data-part="chest">
+                <path d="M100 192 L130 232 L160 192 L147 187 L130 206 L113 187 Z" fill="#ffffff"/>
+                <path d="M120 218 L130 245 L140 218 Z" fill="#ff73a5"/>
+                <circle cx="130" cy="218" r="6" fill="#ff5490"/>
+              </g>
+
+              <!-- Face / Cheeks -->
+              <ellipse data-part="cheek" cx="130" cy="124" rx="64" ry="60" fill="url(#skinGlow)"/>
+
+              <!-- Top Hair / Head Pat Zone -->
+              <path data-part="head_pat" d="M68 106 C70 50 96 28 130 28 C164 28 190 50 192 106 C180 86 168 78 156 98 C148 76 135 72 125 96 C112 74 96 80 86 100 C76 86 72 94 68 106 Z" fill="url(#hairGrad)"/>
+              <!-- Hair Clip -->
+              <rect data-part="head_pat" x="163" y="72" width="18" height="7" rx="3.5" transform="rotate(20 172 75)" fill="#ffe07d"/>
+
+              <!-- Side Bangs -->
+              <path data-part="hair_side" d="M62 100 C58 132 62 158 72 174 C76 150 75 126 74 102 Z" fill="url(#hairGrad)"/>
+              <path data-part="hair_side" d="M198 100 C202 132 198 158 188 174 C184 150 185 126 186 102 Z" fill="url(#hairGrad)"/>
+
+              <!-- Blush -->
+              <ellipse data-part="cheek" id="chibi-blush-l" cx="89" cy="139" rx="12" ry="6.5" fill="#ff7aa8" opacity="0.42"/>
+              <ellipse data-part="cheek" id="chibi-blush-r" cx="171" cy="139" rx="12" ry="6.5" fill="#ff7aa8" opacity="0.42"/>
+
+              <!-- Eyes -->
+              <g id="chibi-eyes" data-part="cheek">
+                <ellipse cx="102" cy="124" rx="10" ry="12" fill="#2c2440"/>
+                <circle cx="99" cy="119" r="3.8" fill="#ffffff"/>
+                <circle cx="105" cy="128" r="1.8" fill="#ff9ec4"/>
+                <ellipse cx="158" cy="124" rx="10" ry="12" fill="#2c2440"/>
+                <circle cx="155" cy="119" r="3.8" fill="#ffffff"/>
+                <circle cx="161" cy="128" r="1.8" fill="#ff9ec4"/>
+              </g>
+
               <!-- Mouth (animated via scaleY during TTS) -->
-              <ellipse id="chibi-mouth" cx="130" cy="154" rx="7" ry="3.5" fill="#e55d87"/>
+              <ellipse data-part="cheek" id="chibi-mouth" cx="130" cy="152" rx="7" ry="3.5" fill="#e55d87"/>
             </g>
           </svg>
         </div>
@@ -172,11 +181,11 @@
     <!-- One-tap Wake Overlay (required by Chrome autoplay & mic permission rules) -->
     <div id="wake-overlay" class="wake-overlay" role="region" aria-label="启动唤醒界面">
       <div class="wake-card">
-        <div class="wake-badge">横屏桌搭 · 2GB 低内存优化 · 全云端语音</div>
+        <div class="wake-badge">纯语音横屏桌搭 · 2GB 低内存优化 · 全云端大脑</div>
         <h1 class="wake-title">点击唤醒你的桌面语音萌妹</h1>
         <p class="wake-desc">
           Chrome 要求首次点击屏幕以解锁<strong>麦克风持续监听</strong>、<strong>可爱语音播报</strong>与<strong>屏幕常亮</strong>。<br>
-          未填 API Key 也能先用<strong>演示模式</strong>直接试玩！
+          极简纯语音界面，可直接开口聊天，也能点击她的头顶、脸颊、肩膀、手等部位互动！
         </p>
         <div class="wake-actions">
           <button id="btn-start-handsfree" type="button" class="primary-btn">
@@ -187,19 +196,19 @@
           </button>
         </div>
         <button id="btn-wake-settings" type="button" class="text-btn">
-          ⚙️ 先配置 DeepSeek / 硅基流动可爱中文 TTS
+          ⚙️ 先配置主人信息、记忆或云端 API
         </button>
       </div>
     </div>
   </div>
 
-  <!-- Native Modal Settings Dialog (modern-web-guidance compliant) -->
+  <!-- Native Modal Settings Dialog -->
   <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-title" class="settings-dialog">
     <form id="settings-form" method="dialog" class="settings-form">
       <header class="dialog-header">
         <div>
-          <h1 id="settings-title" class="dialog-title">桌搭与云端 AI 设置</h1>
-          <p class="dialog-subtitle">配置保存在本机浏览器 localStorage，不上传到第三方服务器</p>
+          <h1 id="settings-title" class="dialog-title">桌搭、记忆与云端 AI 设置</h1>
+          <p class="dialog-subtitle">配置与记忆保存在本机浏览器 localStorage，不上传到第三方服务器</p>
         </div>
         <button type="button" id="btn-close-settings" class="close-btn" aria-label="关闭设置">✕</button>
       </header>
@@ -208,7 +217,7 @@
         <!-- Quick Cloud Preset Guide -->
         <div class="tip-banner">
           <strong>最省心全云端组合（推荐）：</strong>
-          填一个 <strong>硅基流动 SiliconFlow Key</strong> 就能同时跑 <em>DeepSeek-V3 对话 + SenseVoice 中文语音识别 + CosyVoice2 可爱女声 TTS</em>；或者对话用官方 DeepSeek Key + 语音用硅基流动 / Cloudflare Worker 代理。
+          填一个 <strong>硅基流动 SiliconFlow Key</strong> 就能同时跑 <em>DeepSeek-V3 对话 + SenseVoice 中文语音识别 + CosyVoice2 可爱女声 TTS</em>；未填 Key 也可先在演示模式体验语音与部位互动。
         </div>
 
         <!-- 1. Character & Performance -->
@@ -222,9 +231,10 @@
             <label class="field">
               <span>Live2D 模型</span>
               <select id="cfg-model-preset">
-                <option value="hiyori">Hiyori 日和（AIRI 同款少女 · 推荐）</option>
-                <option value="mao">Mao 魔法少女（单贴图超轻量 · 最省 2GB 内存）</option>
-                <option value="haru">Haru 春（温柔学姐 · 带多套表情）</option>
+                <option value="angel">白发天使 · 曲奇小羊（本地秒开 · 翅膀与多表情 · 推荐）</option>
+                <option value="hiyori">Hiyori 日和（AIRI 同款少女 · 在线）</option>
+                <option value="mao">Mao 魔法少女（单贴图超轻量 · 在线）</option>
+                <option value="haru">Haru 春（温柔学姐 · 多套表情 · 在线）</option>
                 <option value="svg">极简矢量萌妹（0 WebGL 占用 · 老旧平板必流畅）</option>
                 <option value="custom">自定义 .model3.json 地址</option>
               </select>
@@ -249,9 +259,70 @@
           </div>
         </fieldset>
 
-        <!-- 2. Cloud Worker Proxy (Optional) -->
+        <!-- 2. Master Profile, Fixed Memories & Context Memory -->
         <fieldset class="setting-group">
-          <legend>2. 云端 Worker 代理（可选，填了可免在平板保存 Key）</legend>
+          <legend>2. 主人信息、固定记忆与对话上下文记忆</legend>
+          <div class="field-grid">
+            <label class="field">
+              <span>她对你的称呼（主人昵称）</span>
+              <input id="cfg-master-name" type="text" placeholder="主人 / 哥哥 / 名字">
+            </label>
+            <label class="field">
+              <span>你的生日（可选，当天自动祝福）</span>
+              <input id="cfg-master-birthday" type="text" placeholder="例如 05-20 或 1998-05-20">
+            </label>
+            <label class="field field-full">
+              <span>主人信息与喜好（职业、作息、偏好、城市、宠物等）</span>
+              <textarea id="cfg-master-bio" rows="2" placeholder="例如：程序员，在深圳，喜欢喝冰美式和听轻音乐，养了一只叫橘子的猫，经常熬夜需要提醒早睡"></textarea>
+            </label>
+
+            <!-- Fixed / Pinned Memories -->
+            <div class="field field-full">
+              <span>固定记忆（每次对话必定注入，最多 30 条）</span>
+              <div id="fixed-memory-list" class="memory-list" aria-live="polite"></div>
+              <div class="memory-add-row">
+                <input id="new-memory-input" type="text" maxlength="100" placeholder="输入一条固定记忆，如：我最讨厌香菜 / 每天23点提醒我睡觉">
+                <button type="button" id="btn-add-memory" class="secondary-btn small-btn">+ 添加</button>
+              </div>
+            </div>
+
+            <label class="field checkbox-field">
+              <input id="cfg-auto-remember" type="checkbox">
+              <span><strong>语音自动记入固定记忆</strong>（对她说「记住……」时自动写入上方列表）</span>
+            </label>
+
+            <!-- Context Memory Controls -->
+            <label class="field">
+              <span>对话上下文保留轮数（<output id="out-context-turns">8</output> 轮）</span>
+              <input id="cfg-context-turns" type="range" min="2" max="20" step="1">
+            </label>
+            <div class="field context-status-field">
+              <span>当前上下文状态</span>
+              <div class="context-status-row">
+                <span id="context-memory-meta" class="meta-chip">已记住 0 轮对话</span>
+                <button type="button" id="btn-clear-context" class="text-btn danger-text small-btn">清空上下文</button>
+              </div>
+            </div>
+
+            <label class="field checkbox-field">
+              <input id="cfg-persist-context" type="checkbox">
+              <span><strong>持久化上下文记忆</strong>（刷新页面或平板重启后继续记得最近对话）</span>
+            </label>
+            <label class="field checkbox-field">
+              <input id="cfg-auto-summarize" type="checkbox">
+              <span><strong>自动提炼「近期聊过摘要」</strong>（旧对话滑出窗口前由云端自动压缩保留）</span>
+            </label>
+
+            <label class="field field-full">
+              <span>近期聊过摘要（自动生成，也可手动编辑或清空）</span>
+              <textarea id="cfg-context-summary" rows="2" placeholder="开启云端对话后，超出轮数的历史对话会自动总结在这里..."></textarea>
+            </label>
+          </div>
+        </fieldset>
+
+        <!-- 3. Cloud Worker Proxy (Optional) -->
+        <fieldset class="setting-group">
+          <legend>3. 云端 Worker 代理（可选，填了可免在平板保存 Key）</legend>
           <div class="field-grid">
             <label class="field field-full">
               <span>Cloudflare Worker / 本地服务地址（留空则前端直连云端 API）</span>
@@ -264,9 +335,9 @@
           </div>
         </fieldset>
 
-        <!-- 3. Brain (DeepSeek / SiliconFlow LLM) -->
+        <!-- 4. Brain (DeepSeek / SiliconFlow LLM) -->
         <fieldset class="setting-group">
-          <legend>3. 云端大脑（DeepSeek 对话 API）</legend>
+          <legend>4. 云端大脑（DeepSeek 对话 API）</legend>
           <div class="field-grid">
             <label class="field">
               <span>对话服务商</span>
@@ -295,9 +366,9 @@
           </div>
         </fieldset>
 
-        <!-- 4. Cute Chinese TTS -->
+        <!-- 5. Cute Chinese TTS -->
         <fieldset class="setting-group">
-          <legend>4. 可爱中文语音合成（TTS）</legend>
+          <legend>5. 可爱中文语音合成（TTS）</legend>
           <div class="field-grid">
             <label class="field">
               <span>TTS 引擎</span>
@@ -326,8 +397,8 @@
               <input id="cfg-tts-url" type="url" placeholder="https://api.siliconflow.cn/v1/audio/speech">
             </label>
             <label class="field field-full">
-              <span>语音 API Key（若与硅基流动 Key 相同可留空自动复用）</span>
-              <input id="cfg-audio-key" type="password" placeholder="硅基流动 / TTS API Key（留空自动尝试复用大脑 Key）">
+              <span>语音 API Key（若使用硅基流动大脑 Key 可留空自动复用）</span>
+              <input id="cfg-audio-key" type="password" placeholder="硅基流动 / TTS API Key（留空自动尝试复用硅基流动 Key）">
             </label>
             <label class="field">
               <span>语速（<output id="out-tts-speed">1.08</output>x）</span>
@@ -343,9 +414,9 @@
           </div>
         </fieldset>
 
-        <!-- 5. Hands-free Continuous Listening (STT) -->
+        <!-- 6. Hands-free Continuous Listening (STT) -->
         <fieldset class="setting-group">
-          <legend>5. 免手动一直监听（语音识别 STT）</legend>
+          <legend>6. 免手动一直监听（语音识别 STT）</legend>
           <div class="field-grid">
             <label class="field">
               <span>监听识别方式</span>
@@ -379,7 +450,7 @@
       <footer class="dialog-footer">
         <button type="button" id="btn-reset-settings" class="text-btn danger-text">恢复默认</button>
         <div class="footer-right">
-          <button type="submit" value="cancel" class="secondary-btn">取消</button>
+          <button type="button" id="btn-cancel-settings" class="secondary-btn">取消</button>
           <button type="submit" value="save" class="primary-btn" autofocus>保存并应用</button>
         </div>
       </footer>

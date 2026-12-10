@@ -1,11 +1,36 @@
 import { getEffectiveAudioKey } from './config.js';
 
+const TTS_TIMEOUT_MS = 16000;
+
+function fetchWithTimeout(url, options = {}, timeoutMs = TTS_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { ...options, signal: controller.signal })
+    .catch((err) => {
+      if (err && err.name === 'AbortError') {
+        throw new Error('语音合成请求超时');
+      }
+      throw err;
+    })
+    .finally(() => clearTimeout(timer));
+}
+
 function cleanTextForSpeech(text) {
   return String(text || '')
+    .replace(/\[remember:[^\]]+\]/gi, '')
     .replace(/\[[a-z_]+\]/gi, '')
     .replace(/[*_`~#<>]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function resolveSiliconFlowModel(voiceId) {
+  const v = String(voiceId || '').trim();
+  // SiliconFlow cloned voices use URI format "speech:<name>:<uid>:<hash>" and must still target CosyVoice2
+  if (v && !v.startsWith('speech:') && v.includes('/') && v.includes(':')) {
+    return v.split(':')[0];
+  }
+  return 'FunAudioLLM/CosyVoice2-0.5B';
 }
 
 function scoreChineseCuteVoice(voice) {
@@ -49,6 +74,8 @@ function pickBestChineseVoice() {
 export function createAudioEngine() {
   let audioCtx = null;
   let activeSource = null;
+  let activeFinish = null;
+  let speakSeq = 0;
   let lipRafId = null;
   let simTimerId = null;
   let speechWatchdogId = null;
@@ -101,7 +128,9 @@ export function createAudioEngine() {
   }
 
   function stop(onMouth) {
+    speakSeq += 1;
     stopLipLoops(onMouth);
+
     if (activeSource) {
       try {
         activeSource.onended = null;
@@ -119,7 +148,14 @@ export function createAudioEngine() {
         // Ignore
       }
     }
+
+    // Always resolve any in-flight playback Promise so callers never deadlock
+    const pendingFinish = activeFinish;
+    activeFinish = null;
     speaking = false;
+    if (typeof pendingFinish === 'function') {
+      pendingFinish();
+    }
   }
 
   async function fetchCloudTtsAudio(text, cfg) {
@@ -139,7 +175,7 @@ export function createAudioEngine() {
       if (audioKey) {
         headers.Authorization = `Bearer ${audioKey}`;
       }
-      const res = await fetch(`${proxy}/api/tts`, {
+      const res = await fetchWithTimeout(`${proxy}/api/tts`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -158,11 +194,9 @@ export function createAudioEngine() {
 
     if (cfg.ttsProvider === 'siliconflow') {
       if (!audioKey) return null;
-      const modelName = effectiveVoice.includes(':')
-        ? effectiveVoice.split(':')[0]
-        : 'FunAudioLLM/CosyVoice2-0.5B';
+      const modelName = resolveSiliconFlowModel(effectiveVoice);
 
-      const res = await fetch('https://api.siliconflow.cn/v1/audio/speech', {
+      const res = await fetchWithTimeout('https://api.siliconflow.cn/v1/audio/speech', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${audioKey}`,
@@ -188,7 +222,7 @@ export function createAudioEngine() {
     if (cfg.ttsProvider === 'openai' && cfg.ttsCustomUrl && cfg.ttsCustomUrl.trim()) {
       const headers = { 'Content-Type': 'application/json' };
       if (audioKey) headers.Authorization = `Bearer ${audioKey}`;
-      const res = await fetch(cfg.ttsCustomUrl.trim(), {
+      const res = await fetchWithTimeout(cfg.ttsCustomUrl.trim(), {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -208,11 +242,14 @@ export function createAudioEngine() {
     return null;
   }
 
-  async function playArrayBufferWithLipSync(arrayBuffer, onMouth) {
+  async function playArrayBufferWithLipSync(arrayBuffer, onMouth, mySeq) {
     await unlock();
+    if (mySeq !== speakSeq) return;
     if (!audioCtx) throw new Error('AudioContext 不可用');
 
     const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
+    if (mySeq !== speakSeq) return;
+
     return new Promise((resolve) => {
       const source = audioCtx.createBufferSource();
       const analyser = audioCtx.createAnalyser();
@@ -226,9 +263,30 @@ export function createAudioEngine() {
 
       const data = new Uint8Array(analyser.fftSize);
       let lastFrame = 0;
+      let settled = false;
+
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (activeFinish === finish) activeFinish = null;
+        stopLipLoops(onMouth);
+        if (activeSource === source) {
+          try {
+            source.onended = null;
+            source.disconnect();
+            analyser.disconnect();
+          } catch {
+            // Ignore
+          }
+          activeSource = null;
+        }
+        resolve();
+      };
+
+      activeFinish = finish;
 
       const updateLip = (ts) => {
-        if (!activeSource) return;
+        if (settled || activeSource !== source) return;
         if (ts - lastFrame >= 36) {
           lastFrame = ts;
           analyser.getByteTimeDomainData(data);
@@ -244,20 +302,6 @@ export function createAudioEngine() {
         lipRafId = requestAnimationFrame(updateLip);
       };
 
-      const finish = () => {
-        stopLipLoops(onMouth);
-        if (activeSource === source) {
-          try {
-            source.disconnect();
-            analyser.disconnect();
-          } catch {
-            // Ignore
-          }
-          activeSource = null;
-        }
-        resolve();
-      };
-
       source.onended = finish;
       // Watchdog prevents stall on weird old Android audio drivers
       const maxMs = Math.max(2500, Math.ceil(audioBuffer.duration * 1000) + 1800);
@@ -268,9 +312,9 @@ export function createAudioEngine() {
     });
   }
 
-  function speakBrowserCuteTts(text, cfg, onMouth) {
+  function speakBrowserCuteTts(text, cfg, onMouth, mySeq) {
     return new Promise((resolve) => {
-      if (!('speechSynthesis' in window)) {
+      if (mySeq !== speakSeq || !('speechSynthesis' in window)) {
         resolve();
         return;
       }
@@ -290,23 +334,30 @@ export function createAudioEngine() {
       const voice = pickBestChineseVoice();
       if (voice) utter.voice = voice;
 
-      let phase = 0;
-      const startSimLip = () => {
-        stopLipLoops();
-        simTimerId = setInterval(() => {
-          phase += 0.65;
-          // Natural syllable-like modulation for cute talking mouth
-          const wave = 0.42 + 0.36 * Math.sin(phase) + 0.22 * Math.sin(phase * 2.3);
-          if (typeof onMouth === 'function') onMouth(Math.max(0.08, Math.min(0.92, wave)));
-        }, 65);
-      };
-
       let settled = false;
       const finish = () => {
         if (settled) return;
         settled = true;
+        if (activeFinish === finish) activeFinish = null;
         stopLipLoops(onMouth);
         resolve();
+      };
+
+      activeFinish = finish;
+
+      let phase = 0;
+      const startSimLip = () => {
+        if (settled) return;
+        if (simTimerId) {
+          clearInterval(simTimerId);
+          simTimerId = null;
+        }
+        simTimerId = setInterval(() => {
+          if (settled) return;
+          phase += 0.65;
+          const wave = 0.42 + 0.36 * Math.sin(phase) + 0.22 * Math.sin(phase * 2.3);
+          if (typeof onMouth === 'function') onMouth(Math.max(0.08, Math.min(0.92, wave)));
+        }, 65);
       };
 
       utter.onstart = startSimLip;
@@ -323,16 +374,17 @@ export function createAudioEngine() {
     });
   }
 
-  async function speak(rawText, cfg, { onMouth, onStart, onEnd, onFallbackNotice } = {}) {
+  async function speak(rawText, cfg, { onMouth, onStart, onEnd, onFallbackNotice, ignoreMute = false } = {}) {
     const text = cleanTextForSpeech(rawText);
     if (!text) return;
 
     stop(onMouth);
 
-    if (muted) {
+    if (muted && !ignoreMute) {
       return;
     }
 
+    const mySeq = ++speakSeq;
     speaking = true;
     if (typeof onStart === 'function') onStart();
 
@@ -341,11 +393,13 @@ export function createAudioEngine() {
       if (cfg.ttsProvider !== 'browser') {
         try {
           const buf = await fetchCloudTtsAudio(text, cfg);
+          if (mySeq !== speakSeq) return;
           if (buf && buf.byteLength > 256) {
-            await playArrayBufferWithLipSync(buf, onMouth);
+            await playArrayBufferWithLipSync(buf, onMouth, mySeq);
             playedCloud = true;
           }
         } catch (err) {
+          if (mySeq !== speakSeq) return;
           console.warn('[TTS] Cloud TTS failed, falling back to browser cute TTS:', err);
           if (typeof onFallbackNotice === 'function') {
             onFallbackNotice('云端语音暂不可用，已自动切换浏览器可爱女声');
@@ -353,12 +407,14 @@ export function createAudioEngine() {
         }
       }
 
-      if (!playedCloud && !muted) {
-        await speakBrowserCuteTts(text, cfg, onMouth);
+      if (!playedCloud && mySeq === speakSeq && (!muted || ignoreMute)) {
+        await speakBrowserCuteTts(text, cfg, onMouth, mySeq);
       }
     } finally {
-      speaking = false;
-      stopLipLoops(onMouth);
+      if (mySeq === speakSeq) {
+        speaking = false;
+        stopLipLoops(onMouth);
+      }
       if (typeof onEnd === 'function') onEnd();
     }
   }
