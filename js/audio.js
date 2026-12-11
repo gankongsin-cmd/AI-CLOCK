@@ -184,10 +184,14 @@ export function createAudioEngine({ cache } = {}) {
   let audioCtx = null;
   let activeSource = null;
   let activeFinish = null;
+  let activeChimeNodes = [];
+  let activeChimeTimer = null;
+  let activeChimeFinish = null;
   let speakSeq = 0;
   let lipRafId = null;
   let simTimerId = null;
   let speechWatchdogId = null;
+  let speechStartTimerId = null;
   let muted = false;
   let speaking = false;
   let cloudTtsBlockedUntil = 0;
@@ -219,6 +223,31 @@ export function createAudioEngine({ cache } = {}) {
     }
   }
 
+  function stopChime() {
+    if (activeChimeTimer) {
+      clearTimeout(activeChimeTimer);
+      activeChimeTimer = null;
+    }
+    for (const node of activeChimeNodes) {
+      try {
+        node.stop();
+      } catch {
+        // Ignore already stopped oscillator
+      }
+      try {
+        node.disconnect();
+      } catch {
+        // Ignore
+      }
+    }
+    activeChimeNodes = [];
+    const finish = activeChimeFinish;
+    activeChimeFinish = null;
+    if (typeof finish === 'function') {
+      finish();
+    }
+  }
+
   function stopLipLoops(onMouth) {
     if (lipRafId) {
       cancelAnimationFrame(lipRafId);
@@ -232,6 +261,10 @@ export function createAudioEngine({ cache } = {}) {
       clearTimeout(speechWatchdogId);
       speechWatchdogId = null;
     }
+    if (speechStartTimerId) {
+      clearTimeout(speechStartTimerId);
+      speechStartTimerId = null;
+    }
     if (typeof onMouth === 'function') {
       onMouth(0);
     }
@@ -239,6 +272,7 @@ export function createAudioEngine({ cache } = {}) {
 
   function stop(onMouth) {
     speakSeq += 1;
+    stopChime();
     stopLipLoops(onMouth);
 
     if (activeSource) {
@@ -253,7 +287,9 @@ export function createAudioEngine({ cache } = {}) {
     }
     if ('speechSynthesis' in window) {
       try {
-        window.speechSynthesis.cancel();
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel();
+        }
       } catch {
         // Ignore
       }
@@ -420,17 +456,40 @@ export function createAudioEngine({ cache } = {}) {
     });
   }
 
+  // Android Chrome silently drops utterances when speechSynthesis.speak() runs synchronously
+  // right after speechSynthesis.cancel(); only cancel when active and yield 65ms before speaking.
+  function startBrowserUtteranceSafely(utter, isStale) {
+    const synth = window.speechSynthesis;
+    if (!synth || isStale()) return;
+    const wasBusy = Boolean(synth.speaking || synth.pending);
+    if (wasBusy) {
+      try {
+        synth.cancel();
+      } catch {
+        // Ignore
+      }
+      if (speechStartTimerId) {
+        clearTimeout(speechStartTimerId);
+      }
+      speechStartTimerId = setTimeout(() => {
+        speechStartTimerId = null;
+        if (isStale()) return;
+        try {
+          synth.speak(utter);
+        } catch {
+          // Ignore
+        }
+      }, 65);
+    } else {
+      synth.speak(utter);
+    }
+  }
+
   function speakBrowserCuteTts(text, cfg, onMouth, mySeq, emotion = 'normal') {
     return new Promise((resolve) => {
       if (mySeq !== speakSeq || !('speechSynthesis' in window)) {
         resolve();
         return;
-      }
-
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // Ignore
       }
 
       const mod = BROWSER_EMOTION_PROSODY[emotion] || BROWSER_EMOTION_PROSODY.normal;
@@ -480,7 +539,7 @@ export function createAudioEngine({ cache } = {}) {
       speechWatchdogId = setTimeout(finish, estMs);
 
       startSimLip();
-      window.speechSynthesis.speak(utter);
+      startBrowserUtteranceSafely(utter, () => settled || mySeq !== speakSeq);
     });
   }
 
@@ -571,6 +630,82 @@ export function createAudioEngine({ cache } = {}) {
     return { source };
   }
 
+  async function playChime(kind = 'hourly') {
+    if (muted) return;
+    await unlock();
+    if (!audioCtx || muted) return;
+
+    stopChime();
+
+    const now = audioCtx.currentTime;
+    // Gentle bell-like harmonic chime synthesized natively (0 external audio files)
+    let notes;
+    let totalMs;
+    if (kind === 'alarm') {
+      // Bright cheerful one-time alarm melody (~1.45s)
+      notes = [
+        { freq: 880, start: 0.0, dur: 0.24, gain: 0.16 },
+        { freq: 1108.73, start: 0.16, dur: 0.24, gain: 0.16 },
+        { freq: 1318.51, start: 0.32, dur: 0.34, gain: 0.18 },
+        { freq: 880, start: 0.72, dur: 0.24, gain: 0.16 },
+        { freq: 1108.73, start: 0.88, dur: 0.24, gain: 0.16 },
+        { freq: 1318.51, start: 1.04, dur: 0.45, gain: 0.19 },
+      ];
+      totalMs = 1520;
+    } else if (kind === 'timer') {
+      notes = [
+        { freq: 880, start: 0, dur: 0.38, gain: 0.14 },
+        { freq: 1174.66, start: 0.18, dur: 0.42, gain: 0.14 },
+        { freq: 1318.51, start: 0.36, dur: 0.55, gain: 0.16 },
+      ];
+      totalMs = 920;
+    } else {
+      notes = [
+        { freq: 783.99, start: 0, dur: 0.42, gain: 0.11 },
+        { freq: 1046.5, start: 0.22, dur: 0.56, gain: 0.13 },
+      ];
+      totalMs = 780;
+    }
+
+    const spawnedOscs = [];
+    for (const n of notes) {
+      try {
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(n.freq, now + n.start);
+        g.gain.setValueAtTime(0.0001, now + n.start);
+        g.gain.exponentialRampToValueAtTime(n.gain, now + n.start + 0.025);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
+        osc.connect(g);
+        g.connect(audioCtx.destination);
+        osc.start(now + n.start);
+        osc.stop(now + n.start + n.dur + 0.03);
+        spawnedOscs.push(osc);
+      } catch {
+        // Ignore WebAudio scheduling issues
+      }
+    }
+    activeChimeNodes = spawnedOscs;
+
+    await new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (activeChimeFinish === finish) activeChimeFinish = null;
+        if (activeChimeTimer) {
+          clearTimeout(activeChimeTimer);
+          activeChimeTimer = null;
+        }
+        activeChimeNodes = [];
+        resolve();
+      };
+      activeChimeFinish = finish;
+      activeChimeTimer = setTimeout(finish, totalMs);
+    });
+  }
+
   /**
    * Instant zero-latency local pet voice for the Little Dinosaur sidekick.
    * Uses a higher, brisk pitch/rate distinct from the main angel voice and does not move the angel's mouth.
@@ -590,12 +725,6 @@ export function createAudioEngine({ cache } = {}) {
       speaking = true;
       if (typeof onStart === 'function') onStart();
 
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // Ignore
-      }
-
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = 'zh-CN';
       utter.rate = 1.15;
@@ -614,6 +743,10 @@ export function createAudioEngine({ cache } = {}) {
           clearTimeout(speechWatchdogId);
           speechWatchdogId = null;
         }
+        if (speechStartTimerId) {
+          clearTimeout(speechStartTimerId);
+          speechStartTimerId = null;
+        }
         if (mySeq === speakSeq) {
           speaking = false;
         }
@@ -628,7 +761,7 @@ export function createAudioEngine({ cache } = {}) {
       const estMs = Math.max(3200, text.length * 320 + 2200);
       speechWatchdogId = setTimeout(finish, estMs);
 
-      window.speechSynthesis.speak(utter);
+      startBrowserUtteranceSafely(utter, () => settled || mySeq !== speakSeq);
     });
   }
 
@@ -922,6 +1055,7 @@ export function createAudioEngine({ cache } = {}) {
 
   return {
     unlock,
+    playChime,
     speak,
     speakDinoLocal,
     speakCalloutInstant,

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="midnight" data-low-power="true">
+<html lang="zh-CN" data-theme="midnight" data-low-power="true" data-layout="tablet">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
@@ -11,7 +11,7 @@
   <title>Airi Clock · 桌面萌妹语音时钟</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./css/style.css?v=20261211e">
+  <link rel="stylesheet" href="./css/style.css?v=20261211j">
 </head>
 <body>
   <div id="app" class="desk-shell">
@@ -64,22 +64,40 @@
             </div>
           </div>
 
-          <div class="clock-hero">
+          <div id="clock-hero" class="clock-hero">
             <time id="clock-time" class="clock-digits" datetime="00:00">
               <span id="clock-hours">12</span><span class="clock-colon" aria-hidden="true">:</span><span id="clock-minutes">00</span>
             </time>
-            <div class="clock-subrow">
+            <div id="clock-subrow" class="clock-subrow">
               <span id="clock-seconds" class="clock-seconds">00</span>
               <span id="clock-period" class="clock-period" hidden></span>
             </div>
           </div>
 
-          <div id="weather-row" class="weather-block" hidden aria-label="当地实时天气">
-            <div class="weather-primary">
-              <span id="weather-icon" class="weather-icon" aria-hidden="true"></span>
-              <span id="weather-main" class="weather-main"></span>
+          <div id="clock-bottom-row" class="clock-bottom-row">
+            <div id="weather-row" class="weather-block" hidden aria-label="当地实时天气">
+              <div class="weather-primary">
+                <span id="weather-icon" class="weather-icon" aria-hidden="true"></span>
+                <span id="weather-main" class="weather-main"></span>
+              </div>
+              <div id="weather-detail" class="weather-detail"></div>
             </div>
-            <div id="weather-detail" class="weather-detail"></div>
+          </div>
+
+          <div id="schedule-chips" class="schedule-chips is-empty">
+            <div id="alarm-chip" class="timer-chip alarm-chip" hidden aria-label="一次性闹钟">
+              <span class="timer-chip-icon" aria-hidden="true">⏰</span>
+              <span id="alarm-chip-time" class="timer-chip-countdown">06:30</span>
+              <span id="alarm-chip-label" class="timer-chip-label" hidden></span>
+              <button type="button" id="btn-cancel-alarm" class="timer-cancel-btn" aria-label="取消闹钟" title="取消闹钟">✕</button>
+            </div>
+
+            <div id="timer-chip" class="timer-chip" hidden aria-label="语音倒计时">
+              <span class="timer-chip-icon" aria-hidden="true">⏱️</span>
+              <span id="timer-chip-label" class="timer-chip-label">倒计时 ·</span>
+              <span id="timer-chip-countdown" class="timer-chip-countdown">00:00</span>
+              <button type="button" id="btn-cancel-timer" class="timer-cancel-btn" aria-label="取消倒计时" title="取消倒计时">✕</button>
+            </div>
           </div>
 
           <div id="meta-row" class="meta-row is-empty">
@@ -201,6 +219,7 @@
       <div class="wake-card">
         <div class="wake-badge">纯语音横屏桌搭 · 2GB 低内存优化 · 全云端大脑</div>
         <h1 class="wake-title">点击唤醒你的桌面语音萌妹</h1>
+        <p id="wake-alarm-notice" class="wake-alarm-notice" hidden></p>
         <p class="wake-desc">
           Chrome 要求首次点击屏幕以解锁<strong>麦克风持续监听</strong>、<strong>可爱语音播报</strong>与<strong>屏幕常亮</strong>。<br>
           极简纯语音界面，可直接开口聊天，也能点击她的头顶、脸颊、肩膀、手等部位互动！
@@ -280,6 +299,14 @@
               </select>
             </label>
             <label class="field">
+              <span>屏幕适配布局</span>
+              <select id="cfg-layout-mode">
+                <option value="auto">自动适配（手机横屏自动切大字紧凑版 · 推荐）</option>
+                <option value="phone">手机横屏大字版（收紧中缝 · 秒数/pm 移至天气旁）</option>
+                <option value="tablet">平板标准横屏版（经典 4:3 / 16:10 比例）</option>
+              </select>
+            </label>
+            <label class="field">
               <span>时间格式</span>
               <select id="cfg-time-format">
                 <option value="12h">12 小时制（如 1:00 pm）</option>
@@ -301,6 +328,14 @@
             <label class="field" id="cfg-night-end-wrap">
               <span>夜间变暗结束时间</span>
               <select id="cfg-night-dim-end"></select>
+            </label>
+            <label class="field checkbox-field" id="cfg-night-mute-mic-wrap">
+              <input id="cfg-night-mute-mic" type="checkbox">
+              <span><strong>夜间自动暂停麦克风监听</strong>（防止旧 Android 平板半夜提示音，早上自动恢复监听）</span>
+            </label>
+            <label class="field checkbox-field">
+              <input id="cfg-hourly-chime" type="checkbox">
+              <span><strong>整点语音报时</strong>（柔和风铃 + 报整点 + 分时段关心，自动避开夜间变暗时段）</span>
             </label>
             <label class="field checkbox-field">
               <input id="cfg-weather-enabled" type="checkbox">
@@ -515,8 +550,20 @@
               <span id="stt-region-hint" class="field-hint" hidden>提示：国际版 .com 暂未开放 SenseVoiceSmall，实际监听将自动使用浏览器内置语音。</span>
             </label>
             <label class="field">
-              <span>唤醒词过滤（留空 = 听到说话就自动回应）</span>
-              <input id="cfg-wake-words" type="text" placeholder="留空自由聊天，或填：爱莉,小爱,你好">
+              <span>监听触发模式</span>
+              <select id="cfg-listen-mode">
+                <option value="free">自由模式（直接开口自动回应 · 默认）</option>
+                <option value="wake_hot">唤醒模式 · 热待机（先喊名字，之后免喊连续聊）</option>
+                <option value="wake_strict">唤醒模式 · 每句必喊（每句都须先喊名字/唤醒词）</option>
+              </select>
+            </label>
+            <label class="field" id="cfg-hot-standby-wrap" hidden>
+              <span>热待机连续对话窗口（<output id="out-hot-standby">25</output> 秒）</span>
+              <input id="cfg-hot-standby-sec" type="range" min="10" max="60" step="5">
+            </label>
+            <label class="field" id="cfg-wake-words-wrap" hidden>
+              <span>额外唤醒词（已自动包含角色昵称，可追加如：小爱,宝贝）</span>
+              <input id="cfg-wake-words" type="text" placeholder="留空默认喊角色昵称，或填：小爱,宝贝">
             </label>
             <label class="field" id="cfg-vad-threshold-wrap" hidden>
               <span>收音灵敏度阈值（<output id="out-vad-threshold">0.035</output>）</span>
@@ -526,6 +573,9 @@
               <span>说话停顿自动发送（<output id="out-vad-silence">1.1</output> 秒）</span>
               <input id="cfg-vad-silence" type="range" min="0.6" max="2.2" step="0.1">
             </label>
+            <p class="field-hint field-full">
+              💡 <strong>功能模式（区分聊天与工具）</strong>：在任意监听模式下喊「爱莉，功能模式」，等她回应「主人，在！」后 10 秒内可直接说「6点半叫我」「明天早上7点起床」「倒计时3分钟泡面」「取消闹钟」等指令。
+            </p>
           </div>
         </fieldset>
       </div>
@@ -540,10 +590,20 @@
     </form>
   </dialog>
 
-  <!-- Live2D Cubism 4 Core + PixiJS v6 + pixi-live2d-display (loaded with graceful fallback) -->
+  <!-- Live2D Cubism 4 Core + PixiJS v6 + pixi-live2d-display (loaded with graceful fallback & SRI) -->
   <script src="https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/pixi.js@6.5.10/dist/browser/pixi.min.js" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js" defer></script>
-  <script type="module" src="./js/app.js?v=20261211e"></script></script>
+  <script
+    src="https://cdn.jsdelivr.net/npm/pixi.js@6.5.10/dist/browser/pixi.min.js"
+    integrity="sha384-98eYPI3XO3wKMBW5IUYk3WpffOsMLc+0WSK+ZMutD8S5R6e4E7hKIqFKcdHBLOMB"
+    crossorigin="anonymous"
+    defer
+  ></script>
+  <script
+    src="https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js"
+    integrity="sha384-x73Ez+8Lf2UpkuWDPMvQ/T8scXzifx3geDffp4EdBI2/r/z+NlTxlHA5xySHOP7n"
+    crossorigin="anonymous"
+    defer
+  ></script>
+  <script type="module" src="./js/app.js?v=20261211j"></script>
 </body>
 </html>

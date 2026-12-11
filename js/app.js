@@ -22,6 +22,8 @@ import { createBrainController } from './brain.js';
 import { createWeatherController, geocodeCity } from './weather.js';
 import { getPersonalityPreset } from './personalities.js';
 import { detectDinoRelayTask, getAllPersonalityDinoCallouts } from './dino.js';
+import { createTimerController, formatDurationChinese, parseTimerCommand } from './timer.js';
+import { createAlarmController, formatAlarmSpokenPhrase, parseAlarmCommand } from './alarm.js';
 
 const TOP_BAR_IDLE_MS = 10000;
 
@@ -29,16 +31,24 @@ let config = loadConfig();
 let busy = false;
 let wakeLockSentinel = null;
 let lastTapSpeakAt = 0;
+let lastChimedHourKey = '';
 let lastThresholdPct = -1;
 let modeAlertTimer = null;
 let wakeLockAlertTimer = null;
 let statusFlashTimer = null;
 let topBarHideTimer = null;
 let draftFixedMemories = [];
+let pendingOverdueAlarm = null;
+let micSuspendedForNight = false;
+let manualNightMicOverride = false;
 
 // Core DOM nodes
 const topBar = document.getElementById('top-bar');
 const avatarPane = document.getElementById('avatar-pane');
+const clockHero = document.getElementById('clock-hero');
+const clockSubrow = document.getElementById('clock-subrow');
+const clockBottomRow = document.getElementById('clock-bottom-row');
+const weatherRowEl = document.getElementById('weather-row');
 const stateDot = document.getElementById('state-dot');
 const stateText = document.getElementById('state-text');
 const perfBadge = document.getElementById('perf-badge');
@@ -51,6 +61,7 @@ const micMeterFill = document.getElementById('mic-meter-fill');
 const micThresholdMark = document.getElementById('mic-threshold-mark');
 
 const wakeOverlay = document.getElementById('wake-overlay');
+const wakeAlarmNotice = document.getElementById('wake-alarm-notice');
 const btnStartHandsfree = document.getElementById('btn-start-handsfree');
 const btnStartSilent = document.getElementById('btn-start-silent');
 const btnWakeSettings = document.getElementById('btn-wake-settings');
@@ -84,11 +95,26 @@ const btnClearContext = document.getElementById('btn-clear-context');
 // Controllers
 const clock = createClockController(config.timeFormat, {
   personalityPreset: config.personalityPreset,
-  onMinuteChange: (now) => syncNightMode(now),
+  onMinuteChange: (now) => {
+    syncNightMode(now);
+    maybeTriggerHourlyChime(now);
+  },
 });
 const weather = createWeatherController();
 const audio = createAudioEngine();
 const brain = createBrainController(config);
+const timer = createTimerController({
+  onExpire: (expired) => handleTimerExpired(expired),
+  onCancel: (prev) => {
+    flashStatusMessage(`⏱️ 已取消${prev.label ? `「${prev.label}」` : ''}倒计时`, 3000);
+  },
+});
+const alarm = createAlarmController({
+  onTrigger: (triggered) => handleAlarmTriggered(triggered),
+  onCancel: (prev) => {
+    flashStatusMessage(`⏰ 已取消${prev.label ? `「${prev.label}」` : ''}闹钟`, 3000);
+  },
+});
 
 function formatLine(template) {
   return String(template || '')
@@ -110,7 +136,8 @@ function pickTapReaction(part, combo) {
 const stage = createLive2DStage({
   onTap: ({ part, label, combo, angelOverride }) => {
     const now = Date.now();
-    if (busy || now - lastTapSpeakAt < 2000) return;
+    // Do not let accidental character taps steal the 10-second Command Mode window
+    if (busy || listener.isInCommandMode() || now - lastTapSpeakAt < 2000) return;
     lastTapSpeakAt = now;
     const reaction = pickTapReaction(part, combo);
     const effectiveOverride = reaction.emotion === 'jealous' ? null : angelOverride;
@@ -122,6 +149,21 @@ const stage = createLive2DStage({
 const listener = createHandsFreeListener({
   onTranscript: async (text) => {
     await handleUserUtterance(text);
+  },
+  onWakeOnly: async () => {
+    await handleWakeOnlyCall();
+  },
+  onHotExit: () => {
+    flashStatusMessage(`💤 已结束热待机，喊「${config.name || '爱莉'}」再次唤醒`, 3200);
+  },
+  onCommandModeEnter: async () => {
+    await handleCommandModeEnter();
+  },
+  onCommandInput: async (cmdText) => {
+    await handleCommandInput(cmdText);
+  },
+  onCommandModeExit: (reason) => {
+    handleCommandModeExit(reason);
   },
   onLevel: (rms, threshold) => {
     const ratio = Math.min(1, Math.max(0, rms / 0.14));
@@ -193,13 +235,13 @@ function scheduleTopBarHide() {
     clearTimeout(topBarHideTimer);
     topBarHideTimer = null;
   }
-  if (!wakeOverlay.hidden || settingsDialog.open) {
+  if (!wakeOverlay.hidden || settingsDialog.open || listener.isInCommandMode()) {
     topBar.classList.remove('is-hidden');
     return;
   }
   topBarHideTimer = setTimeout(() => {
     topBarHideTimer = null;
-    if (wakeOverlay.hidden && !settingsDialog.open) {
+    if (wakeOverlay.hidden && !settingsDialog.open && !listener.isInCommandMode()) {
       topBar.classList.add('is-hidden');
     }
   }, TOP_BAR_IDLE_MS);
@@ -210,12 +252,35 @@ function revealTopBar() {
   scheduleTopBarHide();
 }
 
+function getSleepIdleLabel() {
+  return micSuspendedForNight
+    ? '🌙 夜间护眠已暂停监听（早间自动恢复）'
+    : '待机中 · 点击「开麦」启动免手动监听';
+}
+
 function syncNightMode(now = new Date()) {
   const isNight =
     Boolean(config.nightDimEnabled) &&
     isWithinNightWindow(now.getHours(), config.nightDimStart, config.nightDimEnd);
   document.documentElement.dataset.nightMode = String(isNight);
   stage.setDefaultIdleEmotion(isNight ? 'sleepy' : 'normal');
+  stage.setNightMode(isNight);
+
+  // Auto-suspend hands-free mic during night dim window to prevent Android WebSpeech restart beeps overnight
+  if (isNight && config.nightMuteMic && !manualNightMicOverride) {
+    if (listener.isActive() && !busy) {
+      micSuspendedForNight = true;
+      listener.stop();
+      syncHandsFreeButton();
+      setVisualState('sleep', getSleepIdleLabel());
+    }
+  } else {
+    manualNightMicOverride = false;
+    if (micSuspendedForNight && wakeOverlay.hidden) {
+      micSuspendedForNight = false;
+      enableHandsFree().catch(() => {});
+    }
+  }
 }
 
 function setVisualState(state, text) {
@@ -224,7 +289,8 @@ function setVisualState(state, text) {
 
   if (state === 'listening' || state === 'capturing') {
     stage.setStageAura('listening');
-    micIndicator.textContent = state === 'capturing' ? '收音中...' : '监听中';
+    micIndicator.textContent =
+      state === 'capturing' ? '收音中...' : listener.isInCommandMode() ? '功能模式' : '监听中';
   } else if (state === 'thinking') {
     stage.setStageAura('thinking');
     micIndicator.textContent = '思考中';
@@ -245,12 +311,33 @@ function flashStatusMessage(text, durationMs = 4200) {
     statusFlashTimer = null;
     if (!busy) {
       if (listener.isActive()) {
-        setVisualState('listening', '免手动监听中 · 随时对我说话');
+        setVisualState('listening', listener.getIdleListeningLabel());
       } else {
-        setVisualState('sleep', '待机中 · 点击「开麦」启动免手动监听');
+        setVisualState('sleep', getSleepIdleLabel());
       }
     }
   }, durationMs);
+}
+
+function finishSpeakingTurn({ armCommand = false } = {}) {
+  busy = false;
+  stage.setMouthOpen(0);
+  if (listener.isActive()) {
+    if (armCommand) {
+      listener.armCommandMode();
+    }
+    listener.setPaused(false);
+    setVisualState('listening', listener.getIdleListeningLabel());
+    if (armCommand) {
+      revealTopBar();
+    }
+  } else {
+    setVisualState('sleep', getSleepIdleLabel());
+  }
+  // If night window began while a turn was mid-speech, honor night mic pause right after finishing
+  if (!armCommand) {
+    syncNightMode(new Date());
+  }
 }
 
 function syncHandsFreeButton() {
@@ -260,12 +347,58 @@ function syncHandsFreeButton() {
   voiceStrip.hidden = !on;
 }
 
+function resolveEffectiveLayout(layoutMode = 'auto') {
+  if (layoutMode === 'phone') return 'phone';
+  if (layoutMode === 'tablet') return 'tablet';
+  // Auto-detect phone landscape screens via both matchMedia and viewport metrics
+  if (typeof window.matchMedia === 'function') {
+    if (
+      window.matchMedia('(orientation: landscape) and (max-height: 520px)').matches ||
+      window.matchMedia('(orientation: landscape) and (min-aspect-ratio: 19/10)').matches
+    ) {
+      return 'phone';
+    }
+  }
+  const w = Math.min(window.innerWidth || 1024, document.documentElement.clientWidth || 1024);
+  const h = Math.min(window.innerHeight || 600, document.documentElement.clientHeight || 600);
+  if (w <= h) return 'tablet';
+  return h <= 520 || w / Math.max(1, h) >= 1.9 ? 'phone' : 'tablet';
+}
+
+function syncClockBottomRowVisibility() {
+  if (!clockBottomRow) return;
+  const hasVisibleChild = Array.from(clockBottomRow.children).some((node) => !node.hidden);
+  clockBottomRow.classList.toggle('is-empty', !hasVisibleChild);
+}
+
+function syncLayoutMode(cfg = config) {
+  const prevLayout = document.documentElement.dataset.layout;
+  const effective = resolveEffectiveLayout(cfg?.layoutMode || 'auto');
+  document.documentElement.dataset.layout = effective;
+
+  if (clockSubrow && clockHero && clockBottomRow) {
+    if (effective === 'phone') {
+      if (clockSubrow.parentElement !== clockBottomRow) {
+        clockBottomRow.appendChild(clockSubrow);
+      }
+    } else if (clockSubrow.parentElement !== clockHero) {
+      clockHero.appendChild(clockSubrow);
+    }
+  }
+  syncClockBottomRowVisibility();
+  if (prevLayout && prevLayout !== effective) {
+    requestAnimationFrame(() => stage.resize());
+  }
+}
+
 function applyAppearance(cfg) {
   document.documentElement.dataset.theme = cfg.theme || 'midnight';
   document.documentElement.dataset.lowPower = String(Boolean(cfg.lowPower));
   perfBadge.textContent = cfg.lowPower ? '2GB 省电' : '标准画质';
   clock.setFormat(cfg.timeFormat);
   clock.setPersonality(cfg.personalityPreset);
+  alarm.setFormat(cfg.timeFormat);
+  syncLayoutMode(cfg);
   syncNightMode(new Date());
 }
 
@@ -325,13 +458,500 @@ async function speakDirect(
       onFallbackNotice: (notice) => showModeAlert(notice, 6000),
     });
   } finally {
-    busy = false;
+    finishSpeakingTurn();
+  }
+}
+
+function getHourlyLineSlot(hour) {
+  if (hour >= 6 && hour < 11) return 'morning';
+  if (hour >= 11 && hour < 14) return 'noon';
+  if (hour >= 14 && hour < 18) return 'afternoon';
+  if (hour >= 18 && hour < 21) return 'evening';
+  return 'night';
+}
+
+function makeHourKey(date) {
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}-${date.getHours()}`;
+}
+
+async function handleWakeOnlyCall() {
+  if (busy) return;
+  busy = true;
+  listener.setPaused(true);
+  const preset = getPersonalityPreset(config.personalityPreset);
+  const replyText = formatLine(preset.wakeReply || '我在呢{master}！直接说有什么事就好啦！');
+  let warmTarget = null;
+
+  try {
+    stage.setEmotion('happy', 5000, '✨ 我在呢');
+    stage.triggerMotion(['TapBody', 'Tap', 'Flick']);
+    setVisualState('speaking', `${config.name || '爱莉'} 正在回应...`);
+    const res = await audio.speakCalloutInstant(replyText, config, {
+      emotion: 'happy',
+      onMouth: (level) => stage.setMouthOpen(level),
+    });
+    if (res?.needsWarmCache) {
+      warmTarget = { emotion: 'happy', text: replyText };
+    }
+  } finally {
+    finishSpeakingTurn();
+    if (warmTarget) {
+      audio.warmOneFillerClip([warmTarget], config);
+    }
+  }
+}
+
+async function handleCommandModeEnter() {
+  if (busy) return;
+  busy = true;
+  listener.setPaused(true);
+  const master = config.masterName || '主人';
+  const ackText = `${master}，在！`;
+  let warmTarget = null;
+
+  try {
+    stage.setEmotion('happy', 12000, '🛠️ 功能模式');
+    stage.triggerMotion(['TapBody', 'Tap', 'Flick']);
+    setVisualState('speaking', `🛠️ ${config.name || '爱莉'}：${ackText}`);
+    revealTopBar();
+
+    const res = await audio.speakCalloutInstant(ackText, config, {
+      emotion: 'happy',
+      onMouth: (level) => stage.setMouthOpen(level),
+    });
+    if (res?.needsWarmCache) {
+      warmTarget = { emotion: 'happy', text: ackText };
+    }
+  } finally {
+    finishSpeakingTurn({ armCommand: true });
+    if (warmTarget) {
+      audio.warmOneFillerClip([warmTarget], config);
+    }
+  }
+}
+
+function handleCommandModeExit(reason) {
+  if (reason === 'cancelled') {
+    stage.setEmotion('normal', 2500);
+    flashStatusMessage('🛠️ 已退出功能模式，回到正常聊天', 2800);
+  } else {
+    stage.setEmotion('normal', 1500);
+    scheduleTopBarHide();
+  }
+}
+
+// Fast zero-wait Command Mode confirmation:
+// Plays Angel's cached CosyVoice2 "已经完成啦！" (<15ms once cached) + instant local detail,
+// instead of waiting 2-5s for cloud synthesis of a dynamic timestamp string.
+async function speakFastCommandConfirmation({ angelAck, detailSpeech, fullSpeech }) {
+  let warmTarget = null;
+  if (config.dinoRelayEnabled && angelAck && detailSpeech) {
+    const res = await audio.speakCalloutInstant(angelAck, config, {
+      emotion: 'happy',
+      onMouth: (level) => stage.setMouthOpen(level),
+    });
+    if (res?.needsWarmCache) {
+      warmTarget = { emotion: 'happy', text: angelAck };
+    }
     stage.setMouthOpen(0);
-    if (listener.isActive()) {
-      listener.setPaused(false);
-      setVisualState('listening', '免手动监听中 · 随时对我说话');
+    await audio.speakDinoLocal(detailSpeech);
+  } else {
+    await audio.speak(fullSpeech, config, {
+      emotion: 'happy',
+      onMouth: (level) => stage.setMouthOpen(level),
+      onFallbackNotice: (notice) => showModeAlert(notice, 6000),
+    });
+  }
+  return warmTarget;
+}
+
+async function handleCommandInput(cmdText) {
+  const clean = String(cmdText || '').trim();
+  if (!clean || busy) return;
+
+  // 1) Try One-Time Alarm command first ("6点半叫我", "明天，下午3点开会", "明晚8点", "取消闹钟", "查看闹钟")
+  const alarmCmd = parseAlarmCommand(clean);
+  if (alarmCmd) {
+    busy = true;
+    listener.setPaused(true);
+    const master = config.masterName || '主人';
+    let warmTarget = null;
+    try {
+      let badge = '⏰ 闹钟';
+      let angelAck = '';
+      let detailSpeech = '';
+      let fullSpeech = '';
+
+      if (alarmCmd.action === 'set') {
+        const saved = alarm.setAlarm(alarmCmd.targetAt, alarmCmd.label);
+        const whenPhrase = formatAlarmSpokenPhrase(new Date(saved.targetAt), config.timeFormat);
+        const taskPart = saved.label ? `叫你${saved.label}` : '叫你';
+        const verb = saved.replacedPrevious ? '闹钟已改到' : '';
+        badge = `⏰ ${whenPhrase}`;
+        angelAck = '已经完成啦！';
+        detailSpeech = `嗷呜！收到${master}，${verb}${whenPhrase}${taskPart}！`;
+        fullSpeech = `已经完成啦，${verb}${whenPhrase}${taskPart}哦！`;
+      } else if (alarmCmd.action === 'query') {
+        const st = alarm.getStatus();
+        if (st) {
+          const whenPhrase = formatAlarmSpokenPhrase(new Date(st.targetAt), config.timeFormat);
+          const taskPart = st.label ? `${st.label}` : '';
+          badge = '⏰ 查看闹钟';
+          fullSpeech = `${master}，你设了${whenPhrase}的${taskPart}闹钟哦！`;
+          detailSpeech = `嗷呜！报告${master}，你设了${whenPhrase}的${taskPart}闹钟！`;
+        } else {
+          badge = '⏰ 无闹钟';
+          fullSpeech = `${master}，目前还没有设定闹钟哦！`;
+          detailSpeech = `嗷呜！报告${master}，目前还没有设定闹钟哦！`;
+        }
+      } else if (alarmCmd.action === 'cancel') {
+        const cancelled = alarm.cancel({ silent: true });
+        badge = '⏰ 已取消';
+        if (cancelled) {
+          angelAck = '已经完成啦！';
+          detailSpeech = `嗷呜！收到${master}，闹钟已经取消啦！`;
+          fullSpeech = `已经完成啦，闹钟已经帮你取消了哦！`;
+        } else {
+          fullSpeech = `${master}，目前没有设定中的闹钟哦！`;
+          detailSpeech = `嗷呜！${master}，目前没有设定中的闹钟哦！`;
+        }
+      }
+
+      stage.setEmotion('happy', 6000, badge);
+      stage.triggerMotion(['TapBody', 'Tap', 'Flick']);
+      setVisualState('speaking', badge);
+      revealTopBar();
+
+      if (angelAck) {
+        warmTarget = await speakFastCommandConfirmation({ angelAck, detailSpeech, fullSpeech });
+      } else if (config.dinoRelayEnabled && detailSpeech) {
+        await audio.speakDinoLocal(detailSpeech);
+      } else {
+        await audio.speak(fullSpeech, config, {
+          emotion: 'happy',
+          onMouth: (level) => stage.setMouthOpen(level),
+          onFallbackNotice: (notice) => showModeAlert(notice, 6000),
+        });
+      }
+    } finally {
+      finishSpeakingTurn();
+      if (warmTarget) {
+        audio.warmOneFillerClip([warmTarget], config);
+      }
+    }
+    return;
+  }
+
+  // 2) Try Countdown Timer command ("倒计时3分钟泡面", "10分钟后叫我", "3分钟", "取消倒计时")
+  const timerCmd = parseTimerCommand(clean, { inCommandMode: true });
+  if (timerCmd) {
+    await handleTimerCommand(timerCmd, { fromCommandMode: true });
+    return;
+  }
+
+  // 3) Unrecognized command inside Command Mode: guide briefly & re-arm 10s window
+  busy = true;
+  listener.setPaused(true);
+  const guideText = '没听清指令哦，可以说6点半叫我，或者倒计时3分钟！';
+  let warmTarget = null;
+  try {
+    stage.setEmotion('thinking', 5000, '🛠️ 请再说一次指令');
+    setVisualState('speaking', '🛠️ 请说闹钟或倒计时指令...');
+    revealTopBar();
+    const res = await audio.speakCalloutInstant(guideText, config, {
+      emotion: 'normal',
+      onMouth: (level) => stage.setMouthOpen(level),
+    });
+    if (res?.needsWarmCache) {
+      warmTarget = { emotion: 'normal', text: guideText };
+    }
+  } finally {
+    finishSpeakingTurn({ armCommand: true });
+    if (warmTarget) {
+      audio.warmOneFillerClip([warmTarget], config);
+    }
+  }
+}
+
+async function handleAlarmTriggered(triggered) {
+  // If tablet reloaded overnight and is waiting behind wakeOverlay (audio locked),
+  // hold the alarm visibly on wakeOverlay so it plays immediately on first tap instead of vanishing silently!
+  if (!wakeOverlay.hidden) {
+    pendingOverdueAlarm = triggered;
+    if (wakeAlarmNotice) {
+      const label = triggered?.label ? `「${triggered.label}」` : '';
+      wakeAlarmNotice.textContent = `⏰ ${label}闹钟已到点！点击下方任意按钮立即响铃播报`;
+      wakeAlarmNotice.hidden = false;
+    }
+    return;
+  }
+
+  // Never drop an alarm if another turn is in progress: wait cleanly up to 60s for busy to clear
+  const waitDeadline = Date.now() + 60000;
+  while (busy && Date.now() < waitDeadline) {
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  if (busy) {
+    // Last-resort preemption so a hung turn can never swallow a wake-up alarm
+    audio.stop((v) => stage.setMouthOpen(v));
+  }
+
+  // NOTE: Intentionally rings EVEN during night auto-dim window (e.g. 6:30am wake-up alarm!)
+  busy = true;
+  listener.setPaused(true);
+  const master = config.masterName || '主人';
+  const now = new Date();
+  const timePhrase = formatChineseClockPhrase(now, config.timeFormat).replace(/00分$/, '整');
+  const label = triggered?.label || '';
+  const badgeText = label ? `⏰ ${label}时间到！` : `⏰ ${timePhrase}闹钟响啦！`;
+
+  if (audio.isMuted()) {
+    stage.setEmotion('surprised', 9000, badgeText);
+    stage.triggerMotion(['TapBody', 'Tap', 'Flick']);
+    revealTopBar();
+    flashStatusMessage(`${badgeText}（当前已静音）`, 6500);
+    finishSpeakingTurn();
+    return;
+  }
+
+  let followUpEmotion = 'happy';
+  const weatherSnapshot = weather.getSnapshot();
+  const weatherSummary = weather.getPromptSummary();
+  const followUpPipeline = audio.createSpeechPipeline(config, {
+    startPaused: true, // Synthesize DeepSeek + CosyVoice2 silently in parallel while ringtone & Dino play!
+    onMouth: (level) => stage.setMouthOpen(level),
+    onFirstPlay: () => {
+      setVisualState('speaking', `${config.name || '爱莉'} 正在叫你...`);
+    },
+    onFallbackNotice: (notice) => showModeAlert(notice, 6000),
+  });
+
+  try {
+    // 0) Fire DeepSeek streaming + CosyVoice2 pre-synthesis IMMEDIATELY at t=0 in background
+    const promptUserMsg = label
+      ? `现在是${timePhrase}，我设定的「${label}」闹钟响了，叫我一下吧`
+      : `现在是${timePhrase}，我设定的闹钟响了，叫我一下吧`;
+
+    const llmPromise = brain.askStream(promptUserMsg, config, {
+      weatherSummary,
+      weatherSnapshot,
+      alarmContext: { timePhrase, label },
+      onEmotion: (em) => {
+        followUpEmotion = em || 'happy';
+      },
+      onSentence: (sentence, em) => {
+        followUpPipeline.enqueue(sentence, em);
+      },
+      onFallbackNotice: (notice) => showModeAlert(notice, 6500),
+    });
+
+    // 1) Ring bright alarm chime (~1.5s)
+    stage.setEmotion('surprised', 9000, badgeText);
+    stage.triggerMotion(['TapBody', 'Tap', 'Flick']);
+    setVisualState('speaking', badgeText);
+    revealTopBar();
+    await audio.playChime('alarm');
+    if (audio.isMuted()) {
+      followUpPipeline.abort();
+      return;
+    }
+
+    // 2) Little Dinosaur instant local time report
+    stage.setEmotion('happy', 7000, '🦖 小恐龙报时');
+    setVisualState('speaking', `🦖 小恐龙报时 · ${timePhrase}`);
+    const dinoAlertText = label
+      ? `嗷呜！闹钟响啦！报告${master}，现在是${timePhrase}，该${label}啦！`
+      : `嗷呜！闹钟响啦！报告${master}，现在是${timePhrase}！`;
+    await audio.speakDinoLocal(dinoAlertText);
+    if (audio.isMuted()) {
+      followUpPipeline.abort();
+      return;
+    }
+
+    // Brief breath pause before Angel's pre-synthesized DeepSeek voice jumps in with 0ms gap
+    await new Promise((r) => setTimeout(r, 120));
+
+    // 3) Release Angel's DeepSeek + CosyVoice2 wake-up / reminder seamlessly
+    stage.setEmotion(followUpEmotion, 8500);
+    setVisualState('speaking', `${config.name || '爱莉'} 正在叫你...`);
+    followUpPipeline.releasePlayback();
+
+    const { emotion } = await llmPromise;
+    if (emotion && emotion !== followUpEmotion) {
+      stage.setEmotion(emotion, 8500);
+    }
+
+    await followUpPipeline.finish();
+  } catch (err) {
+    followUpPipeline.abort();
+    console.error('[App] Alarm relay error:', err);
+  } finally {
+    finishSpeakingTurn();
+  }
+}
+
+async function handleTimerCommand(cmd, { fromCommandMode = false } = {}) {
+  busy = true;
+  listener.setPaused(true);
+  const master = config.masterName || '主人';
+  let warmTarget = null;
+
+  try {
+    let badge = '⏱️ 倒计时';
+    let angelAck = '';
+    let detailSpeech = '';
+    let fullSpeech = '';
+
+    if (cmd.action === 'start') {
+      const started = timer.start(cmd.durationSec, cmd.label);
+      const durText = formatDurationChinese(started.durationSec);
+      const labelPart = started.label ? `${started.label}` : '';
+      badge = `⏱️ ${labelPart || '计时开始'}`;
+      angelAck = fromCommandMode ? '已经完成啦！' : '';
+      detailSpeech = `嗷呜！收到${master}，${durText}${labelPart}倒计时开始啦！`;
+      fullSpeech = fromCommandMode
+        ? `已经完成啦，${durText}${labelPart}倒计时开始啦！`
+        : `好呀${master}，${durText}${labelPart}倒计时已经开始啦！`;
+    } else if (cmd.action === 'query') {
+      const st = timer.getStatus();
+      if (st) {
+        const remText = formatDurationChinese(st.remainingSec);
+        const labelPart = st.label ? `${st.label}` : '';
+        badge = '⏱️ 查询倒计时';
+        detailSpeech = `嗷呜！报告${master}，${labelPart}倒计时还剩${remText}！`;
+        fullSpeech = `${master}，${labelPart}倒计时还剩${remText}哦！`;
+      } else {
+        badge = '⏱️ 无倒计时';
+        detailSpeech = `嗷呜！报告${master}，现在没有正在运行的倒计时哦！`;
+        fullSpeech = `${master}，现在还没有设置倒计时呢！`;
+      }
+    } else if (cmd.action === 'cancel') {
+      const cancelled = timer.cancel({ silent: true });
+      badge = '⏱️ 已取消';
+      if (cancelled) {
+        angelAck = fromCommandMode ? '已经完成啦！' : '';
+        detailSpeech = `嗷呜！收到${master}，倒计时已经取消啦！`;
+        fullSpeech = fromCommandMode
+          ? `已经完成啦，倒计时已经帮你取消啦！`
+          : `好呀${master}，倒计时已经帮你取消啦！`;
+      } else {
+        detailSpeech = `嗷呜！${master}，现在本来就没有倒计时在跑哦！`;
+        fullSpeech = `${master}，现在没有正在运行的倒计时哦！`;
+      }
+    }
+
+    stage.setEmotion('happy', 5000, badge);
+    stage.triggerMotion(['TapBody', 'Tap', 'Flick']);
+    setVisualState('speaking', badge);
+    revealTopBar();
+
+    if (angelAck) {
+      warmTarget = await speakFastCommandConfirmation({ angelAck, detailSpeech, fullSpeech });
+    } else if (config.dinoRelayEnabled && detailSpeech) {
+      await audio.speakDinoLocal(detailSpeech);
     } else {
-      setVisualState('sleep', '待机中 · 点击「开麦」启动免手动监听');
+      await audio.speak(fullSpeech, config, {
+        emotion: 'happy',
+        onMouth: (level) => stage.setMouthOpen(level),
+        onFallbackNotice: (notice) => showModeAlert(notice, 6000),
+      });
+    }
+  } finally {
+    finishSpeakingTurn();
+    if (warmTarget) {
+      audio.warmOneFillerClip([warmTarget], config);
+    }
+  }
+}
+
+async function handleTimerExpired(expired) {
+  // Wait cleanly if currently speaking so reminder never collides mid-sentence or gets dropped
+  const waitDeadline = Date.now() + 45000;
+  while (busy && Date.now() < waitDeadline) {
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  if (busy) return;
+
+  busy = true;
+  listener.setPaused(true);
+  const master = config.masterName || '主人';
+  const labelText = expired?.label ? `，你的${expired.label}时间到啦` : '';
+  const alertSpeech = config.dinoRelayEnabled
+    ? `嗷呜！时间到啦${master}${labelText}！`
+    : `叮咚！倒计时时间到啦${master}${labelText}！`;
+
+  try {
+    stage.setEmotion('surprised', 8000, `⏱️ ${expired?.label || '时间到啦'}！`);
+    stage.triggerMotion(['TapBody', 'Tap', 'Flick']);
+    setVisualState('speaking', `⏱️ ${expired?.label || '倒计时'}时间到啦！`);
+    revealTopBar();
+
+    if (!audio.isMuted()) {
+      await audio.playChime('timer');
+      if (audio.isMuted()) return;
+      if (config.dinoRelayEnabled) {
+        await audio.speakDinoLocal(alertSpeech);
+      } else {
+        await audio.speak(alertSpeech, config, {
+          emotion: 'happy',
+          onMouth: (level) => stage.setMouthOpen(level),
+        });
+      }
+    }
+  } finally {
+    finishSpeakingTurn();
+  }
+}
+
+async function maybeTriggerHourlyChime(now = new Date()) {
+  if (!config.hourlyChimeEnabled) return;
+  if (now.getMinutes() !== 0) return;
+
+  const hourKey = makeHourKey(now);
+  if (hourKey === lastChimedHourKey) return;
+  lastChimedHourKey = hourKey;
+
+  // Respect wake lock overlay, mute, active conversation, and night Do-Not-Disturb window!
+  if (!wakeOverlay.hidden || audio.isMuted() || busy) return;
+  if (config.nightDimEnabled && isWithinNightWindow(now.getHours(), config.nightDimStart, config.nightDimEnd)) {
+    return;
+  }
+
+  busy = true;
+  listener.setPaused(true);
+  const preset = getPersonalityPreset(config.personalityPreset);
+  const slot = getHourlyLineSlot(now.getHours());
+  const angelLine = formatLine(
+    preset.hourlyLines?.[slot] || '整点啦{master}，记得喝口水休息一下哦！'
+  );
+  const hourPhrase = formatChineseClockPhrase(now, config.timeFormat).replace(/00分$/, '整');
+  let warmTarget = null;
+
+  try {
+    stage.setEmotion('happy', 7000, `🔔 ${hourPhrase}`);
+    stage.triggerMotion(['TapBody', 'Tap', 'Flick']);
+    setVisualState('speaking', `🔔 整点报时 · ${hourPhrase}`);
+
+    await audio.playChime('hourly');
+    if (audio.isMuted()) return;
+
+    if (config.dinoRelayEnabled) {
+      await audio.speakDinoLocal(`嗷呜！整点报时，现在是${hourPhrase}！`);
+      if (audio.isMuted()) return;
+      await new Promise((r) => setTimeout(r, 120));
+    }
+
+    const res = await audio.speakCalloutInstant(angelLine, config, {
+      emotion: 'happy',
+      onMouth: (level) => stage.setMouthOpen(level),
+    });
+    if (res?.needsWarmCache) {
+      warmTarget = { emotion: 'happy', text: angelLine };
+    }
+  } finally {
+    finishSpeakingTurn();
+    if (warmTarget) {
+      audio.warmOneFillerClip([warmTarget], config);
     }
   }
 }
@@ -339,6 +959,9 @@ async function speakDirect(
 async function handleUserUtterance(userText) {
   const clean = String(userText || '').trim();
   if (!clean || busy) return;
+
+  // Functional commands (alarms / countdown timers) are strictly gated inside 10s "功能模式"
+  // so normal conversation never accidentally sets or cancels tools.
 
   busy = true;
   listener.setPaused(true);
@@ -431,14 +1054,7 @@ async function handleUserUtterance(userText) {
       showModeAlert(errMsg, 6500);
       flashStatusMessage(errMsg, 5000);
     } finally {
-      busy = false;
-      stage.setMouthOpen(0);
-      if (listener.isActive()) {
-        listener.setPaused(false);
-        setVisualState('listening', '免手动监听中 · 随时对我说话');
-      } else {
-        setVisualState('sleep', '待机中 · 点击「开麦」启动免手动监听');
-      }
+      finishSpeakingTurn();
       if (rememberedNotice) {
         flashStatusMessage(`🧠 ${rememberedNotice}`, 4500);
       }
@@ -503,14 +1119,7 @@ async function handleUserUtterance(userText) {
     showModeAlert(errMsg, 6500);
     flashStatusMessage(errMsg, 5000);
   } finally {
-    busy = false;
-    stage.setMouthOpen(0);
-    if (listener.isActive()) {
-      listener.setPaused(false);
-      setVisualState('listening', '免手动监听中 · 随时对我说话');
-    } else {
-      setVisualState('sleep', '待机中 · 点击「开麦」启动免手动监听');
-    }
+    finishSpeakingTurn();
     if (rememberedNotice) {
       flashStatusMessage(`🧠 ${rememberedNotice}`, 4500);
     }
@@ -566,6 +1175,16 @@ document.addEventListener('pointerdown', (event) => {
   revealTopBar();
 });
 
+function consumePendingOverdueAlarm() {
+  if (wakeAlarmNotice) {
+    wakeAlarmNotice.hidden = true;
+    wakeAlarmNotice.textContent = '';
+  }
+  const due = pendingOverdueAlarm;
+  pendingOverdueAlarm = null;
+  return due;
+}
+
 btnStartHandsfree.addEventListener('click', async () => {
   wakeOverlay.hidden = true;
   scheduleTopBarHide();
@@ -581,9 +1200,20 @@ btnStartHandsfree.addEventListener('click', async () => {
     revealTopBar();
   }
 
-  await speakDirect(buildWakeGreeting(perm.ok), 'happy', '', null, { cacheable: true });
+  const overdue = consumePendingOverdueAlarm();
+  if (overdue) {
+    await handleAlarmTriggered(overdue);
+  } else {
+    await speakDirect(buildWakeGreeting(perm.ok), 'happy', '', null, { cacheable: true });
+  }
 
   if (perm.ok) {
+    const isNightNow =
+      Boolean(config.nightDimEnabled) &&
+      isWithinNightWindow(new Date().getHours(), config.nightDimStart, config.nightDimEnd);
+    if (isNightNow && config.nightMuteMic) {
+      manualNightMicOverride = true;
+    }
     await enableHandsFree();
   }
 });
@@ -593,7 +1223,12 @@ btnStartSilent.addEventListener('click', async () => {
   scheduleTopBarHide();
   await audio.unlock();
   await requestScreenWakeLock();
-  setVisualState('sleep', '时钟待机中 · 随时可点右上角开麦');
+  const overdue = consumePendingOverdueAlarm();
+  if (overdue) {
+    await handleAlarmTriggered(overdue);
+  } else {
+    setVisualState('sleep', '时钟待机中 · 随时可点右上角开麦');
+  }
 });
 
 btnWakeSettings.addEventListener('click', () => {
@@ -602,10 +1237,23 @@ btnWakeSettings.addEventListener('click', () => {
 
 btnHandsfree.addEventListener('click', async () => {
   wakeOverlay.hidden = true;
+  const overdue = consumePendingOverdueAlarm();
   if (listener.isActive()) {
+    micSuspendedForNight = false;
+    manualNightMicOverride = false;
     disableHandsFree();
   } else {
+    micSuspendedForNight = false;
+    const isNightNow =
+      Boolean(config.nightDimEnabled) &&
+      isWithinNightWindow(new Date().getHours(), config.nightDimStart, config.nightDimEnd);
+    if (isNightNow && config.nightMuteMic) {
+      manualNightMicOverride = true;
+    }
     await enableHandsFree();
+  }
+  if (overdue) {
+    await handleAlarmTriggered(overdue);
   }
 });
 
@@ -660,11 +1308,14 @@ const fieldIds = {
   modelPreset: 'cfg-model-preset',
   customModelUrl: 'cfg-custom-model-url',
   theme: 'cfg-theme',
+  layoutMode: 'cfg-layout-mode',
   timeFormat: 'cfg-time-format',
   lowPower: 'cfg-low-power',
   nightDimEnabled: 'cfg-night-dim-enabled',
   nightDimStart: 'cfg-night-dim-start',
   nightDimEnd: 'cfg-night-dim-end',
+  nightMuteMic: 'cfg-night-mute-mic',
+  hourlyChimeEnabled: 'cfg-hourly-chime',
   weatherEnabled: 'cfg-weather-enabled',
   weatherCity: 'cfg-weather-city',
   weatherLat: 'cfg-weather-lat',
@@ -691,6 +1342,8 @@ const fieldIds = {
   fastFillerEnabled: 'cfg-fast-filler',
   dinoRelayEnabled: 'cfg-dino-relay',
   sttProvider: 'cfg-stt-provider',
+  listenMode: 'cfg-listen-mode',
+  hotStandbySec: 'cfg-hot-standby-sec',
   wakeWords: 'cfg-wake-words',
   vadThreshold: 'cfg-vad-threshold',
   vadSilenceSec: 'cfg-vad-silence',
@@ -791,6 +1444,7 @@ function syncConditionalSettingsFields() {
   const nightDisabled = !el('cfg-night-dim-enabled').checked;
   el('cfg-night-start-wrap').hidden = nightDisabled;
   el('cfg-night-end-wrap').hidden = nightDisabled;
+  el('cfg-night-mute-mic-wrap').hidden = nightDisabled;
   const weatherDisabled = !el('cfg-weather-enabled').checked;
   el('cfg-weather-city-wrap').hidden = weatherDisabled;
   el('cfg-weather-lat-wrap').hidden = weatherDisabled;
@@ -808,15 +1462,19 @@ function syncConditionalSettingsFields() {
 
   const sttProvider = el(fieldIds.sttProvider).value;
   const region = el(fieldIds.siliconflowRegion).value;
+  const listenMode = el(fieldIds.listenMode).value;
   const showVadThreshold = sttProvider === 'siliconflow' && region === 'cn';
   el('cfg-vad-threshold-wrap').hidden = !showVadThreshold;
   // Silence commit slider applies to BOTH WebSpeech (auto-finalize) and Cloud VAD!
   el('cfg-vad-silence-wrap').hidden = false;
+  el('cfg-hot-standby-wrap').hidden = listenMode !== 'wake_hot';
+  el('cfg-wake-words-wrap').hidden = listenMode === 'free';
   el('stt-region-hint').hidden = !(sttProvider === 'siliconflow' && region !== 'cn');
 
   el('out-context-turns').textContent = String(el('cfg-context-turns').value);
   el('out-tts-speed').textContent = Number(el('cfg-tts-speed').value).toFixed(2);
   el('out-tts-pitch').textContent = Number(el('cfg-tts-pitch').value).toFixed(2);
+  el('out-hot-standby').textContent = String(el('cfg-hot-standby-sec').value);
   el('out-vad-threshold').textContent = Number(el('cfg-vad-threshold').value).toFixed(3);
   el('out-vad-silence').textContent = Number(el('cfg-vad-silence').value).toFixed(1);
 }
@@ -827,11 +1485,14 @@ function populateSettingsForm(cfg) {
   el(fieldIds.modelPreset).value = cfg.modelPreset;
   el(fieldIds.customModelUrl).value = cfg.customModelUrl;
   el(fieldIds.theme).value = cfg.theme;
+  el(fieldIds.layoutMode).value = cfg.layoutMode || 'auto';
   el(fieldIds.timeFormat).value = cfg.timeFormat;
   el(fieldIds.lowPower).checked = Boolean(cfg.lowPower);
   el(fieldIds.nightDimEnabled).checked = cfg.nightDimEnabled !== false;
   el(fieldIds.nightDimStart).value = String(cfg.nightDimStart);
   el(fieldIds.nightDimEnd).value = String(cfg.nightDimEnd);
+  el(fieldIds.nightMuteMic).checked = cfg.nightMuteMic !== false;
+  el(fieldIds.hourlyChimeEnabled).checked = cfg.hourlyChimeEnabled !== false;
   el(fieldIds.weatherEnabled).checked = cfg.weatherEnabled !== false;
   el(fieldIds.weatherCity).value = cfg.weatherCity;
   el(fieldIds.weatherLat).value = String(cfg.weatherLat);
@@ -876,6 +1537,8 @@ function populateSettingsForm(cfg) {
   el(fieldIds.dinoRelayEnabled).checked = cfg.dinoRelayEnabled !== false;
 
   el(fieldIds.sttProvider).value = cfg.sttProvider;
+  el(fieldIds.listenMode).value = cfg.listenMode || 'free';
+  el(fieldIds.hotStandbySec).value = cfg.hotStandbySec || 25;
   el(fieldIds.wakeWords).value = cfg.wakeWords;
   el(fieldIds.vadThreshold).value = cfg.vadThreshold;
   el(fieldIds.vadSilenceSec).value = cfg.vadSilenceSec;
@@ -906,11 +1569,14 @@ function readSettingsForm() {
     modelPreset: el(fieldIds.modelPreset).value,
     customModelUrl: el(fieldIds.customModelUrl).value.trim(),
     theme: el(fieldIds.theme).value,
+    layoutMode: el(fieldIds.layoutMode).value,
     timeFormat: el(fieldIds.timeFormat).value,
     lowPower: el(fieldIds.lowPower).checked,
     nightDimEnabled: el(fieldIds.nightDimEnabled).checked,
     nightDimStart: Number(el(fieldIds.nightDimStart).value),
     nightDimEnd: Number(el(fieldIds.nightDimEnd).value),
+    nightMuteMic: el(fieldIds.nightMuteMic).checked,
+    hourlyChimeEnabled: el(fieldIds.hourlyChimeEnabled).checked,
     weatherEnabled: el(fieldIds.weatherEnabled).checked,
     weatherCity: el(fieldIds.weatherCity).value.trim() || DEFAULT_CONFIG.weatherCity,
     // Keep raw trimmed strings so empty fields fall back to default coordinates instead of Number('') === 0
@@ -938,6 +1604,8 @@ function readSettingsForm() {
     fastFillerEnabled: el(fieldIds.fastFillerEnabled).checked,
     dinoRelayEnabled: el(fieldIds.dinoRelayEnabled).checked,
     sttProvider: el(fieldIds.sttProvider).value,
+    listenMode: el(fieldIds.listenMode).value,
+    hotStandbySec: Number(el(fieldIds.hotStandbySec).value) || 25,
     wakeWords: el(fieldIds.wakeWords).value.trim(),
     vadThreshold: Number(el(fieldIds.vadThreshold).value) || 0.035,
     vadSilenceSec: Number(el(fieldIds.vadSilenceSec).value) || 1.1,
@@ -998,6 +1666,8 @@ for (const id of [
   'cfg-tts-provider',
   'cfg-tts-voice',
   'cfg-stt-provider',
+  'cfg-listen-mode',
+  'cfg-hot-standby-sec',
   'cfg-tts-speed',
   'cfg-tts-pitch',
   'cfg-vad-threshold',
@@ -1223,13 +1893,24 @@ function populateHourSelect(selectEl) {
 // Boot Application
 // ==========================================================================
 function boot() {
+  lastChimedHourKey = makeHourKey(new Date());
   populateHourSelect(el(fieldIds.nightDimStart));
   populateHourSelect(el(fieldIds.nightDimEnd));
   applyAppearance(config);
   syncHandsFreeButton();
   syncMetaRowVisibility();
   clock.start();
+  timer.restore();
+  alarm.restore(config.timeFormat);
   weather.start(config);
+  if (weatherRowEl && typeof MutationObserver === 'function') {
+    new MutationObserver(syncClockBottomRowVisibility).observe(weatherRowEl, {
+      attributes: true,
+      attributeFilter: ['hidden'],
+    });
+  }
+  window.addEventListener('resize', () => syncLayoutMode(config));
+  syncClockBottomRowVisibility();
   stage.loadModel({
     modelPreset: config.modelPreset,
     customModelUrl: config.customModelUrl,

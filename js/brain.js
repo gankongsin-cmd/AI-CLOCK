@@ -84,7 +84,7 @@ function formatTimeGapHint(lastTs) {
   return `距离上次聊天已经过去了约 ${diffDays} 天。`;
 }
 
-function buildSystemPrompt(cfg, memoryState, weatherSummary = '', dinoContext = null) {
+function buildSystemPrompt(cfg, memoryState, weatherSummary = '', dinoContext = null, alarmContext = null) {
   const name = cfg.name || '爱莉';
   const master = cfg.masterName || '主人';
   const parts = [];
@@ -98,7 +98,12 @@ function buildSystemPrompt(cfg, memoryState, weatherSummary = '', dinoContext = 
   if (weatherSummary) {
     parts.push(`【当地实时天气】\n${weatherSummary}`);
   }
-  if (dinoContext && dinoContext.factText) {
+  if (alarmContext && alarmContext.timePhrase) {
+    const taskPart = alarmContext.label ? `「${alarmContext.label}」` : '';
+    parts.push(
+      `【一次性闹钟响铃场景】${master}设定在 ${alarmContext.timePhrase} 的${taskPart}闹钟响了！铃声已经响过，桌面宠物小恐龙也刚刚向${master}准确报了时。请不要重复机械报时，直接用你当前的性格自然地喊醒或提醒${master}${taskPart ? `去${alarmContext.label}` : ''}（14~28字以内，最开头带一个情绪标签）。`
+    );
+  } else if (dinoContext && dinoContext.factText) {
     parts.push(
       `【双人接力场景】你刚刚点名让桌面宠物「小恐龙」替你回答了${master}的问题，小恐龙已经向${master}准确播报了：「${dinoContext.factText}」。请绝对不要机械重复这些数字，直接顺着小恐龙的话自然接一句（比如夸夸小恐龙、提醒带伞/喝水/休息或按你的性格撒娇互动，控制在 14~28 字以内，最开头带一个情绪标签）。`
     );
@@ -146,11 +151,25 @@ function buildSystemPrompt(cfg, memoryState, weatherSummary = '', dinoContext = 
   return parts.filter(Boolean).join('\n\n');
 }
 
-function buildDemoReply(userText, cfg, weatherSnapshot = null, dinoContext = null) {
+function buildDemoReply(userText, cfg, weatherSnapshot = null, dinoContext = null, alarmContext = null) {
   const name = cfg.name || '爱莉';
   const master = cfg.masterName || '主人';
   const now = new Date();
   const t = userText.trim();
+
+  if (alarmContext && alarmContext.timePhrase) {
+    const taskPart = alarmContext.label ? `该去${alarmContext.label}啦` : '时间到啦快行动吧';
+    if (cfg.personalityPreset === 'yandere') {
+      return `[happy] ${master}，闹钟都响啦，${taskPart}，不许赖床让我等太久哦！`;
+    }
+    if (cfg.personalityPreset === 'tsundere') {
+      return `[surprised] 喂笨蛋${master}！闹钟都叫你了，${taskPart}，快点动起来！`;
+    }
+    if (cfg.personalityPreset === 'gentle') {
+      return `[happy] ${master}，时间到啦，${taskPart}，慢慢来别着急哦。`;
+    }
+    return `[happy] ${master}时间到啦！${taskPart}，${name}给你加油哦！`;
+  }
 
   if (dinoContext && dinoContext.kind) {
     if (dinoContext.kind === 'weather') {
@@ -526,7 +545,15 @@ export function createBrainController(initialCfg) {
   async function askStream(
     userText,
     cfg,
-    { weatherSummary = '', weatherSnapshot = null, dinoContext = null, onEmotion, onSentence, onFallbackNotice } = {}
+    {
+      weatherSummary = '',
+      weatherSnapshot = null,
+      dinoContext = null,
+      alarmContext = null,
+      onEmotion,
+      onSentence,
+      onFallbackNotice,
+    } = {}
   ) {
     const cleanInput = String(userText || '').trim();
     if (!cleanInput) {
@@ -536,7 +563,7 @@ export function createBrainController(initialCfg) {
     const inCooldown = Date.now() < cloudLlmBlockedUntil;
     if (!hasCloudLlm(cfg) || inCooldown) {
       await new Promise((r) => setTimeout(r, 120));
-      const parsed = parseEmotionReply(buildDemoReply(cleanInput, cfg, weatherSnapshot, dinoContext));
+      const parsed = parseEmotionReply(buildDemoReply(cleanInput, cfg, weatherSnapshot, dinoContext, alarmContext));
       recordTurn(cleanInput, parsed, cfg);
       if (typeof onEmotion === 'function') onEmotion(parsed.emotion);
       if (typeof onSentence === 'function' && parsed.text) onSentence(parsed.text, parsed.emotion);
@@ -544,7 +571,7 @@ export function createBrainController(initialCfg) {
     }
 
     const maxMsgs = (Number(cfg?.contextTurns) || 8) * 2;
-    const systemContent = buildSystemPrompt(cfg, memoryState, weatherSummary, dinoContext);
+    const systemContent = buildSystemPrompt(cfg, memoryState, weatherSummary, dinoContext, alarmContext);
     const messages = [
       { role: 'system', content: systemContent },
       ...memoryState.history.slice(-maxMsgs).map((m) => ({ role: m.role, content: m.content })),
@@ -651,7 +678,7 @@ export function createBrainController(initialCfg) {
         recordTurn(cleanInput, partial, cfg);
         return partial;
       }
-      const fallback = parseEmotionReply(buildDemoReply(cleanInput, cfg, weatherSnapshot, dinoContext));
+      const fallback = parseEmotionReply(buildDemoReply(cleanInput, cfg, weatherSnapshot, dinoContext, alarmContext));
       recordTurn(cleanInput, fallback, cfg);
       if (typeof onEmotion === 'function') onEmotion(fallback.emotion);
       if (typeof onSentence === 'function' && fallback.text) onSentence(fallback.text, fallback.emotion);

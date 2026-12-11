@@ -12,7 +12,7 @@ const MAX_SINGLE_CLIP_BYTES = 2 * 1024 * 1024;
 const LRU_TOUCH_INTERVAL_MS = 60 * 60 * 1000; // Refresh IDB lastUsedAt at most once per hour to spare tablet eMMC flash
 
 export function buildTtsCacheKey({ model, voice, speed, input }) {
-  const normSpeed = Number(speed || 1.08).toFixed(2);
+  const normSpeed = Number(speed || 1.0).toFixed(2);
   return `v1|${String(model || '').trim()}|${String(voice || '').trim()}|${normSpeed}|${String(input || '').trim()}`;
 }
 

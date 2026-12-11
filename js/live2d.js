@@ -159,11 +159,19 @@ export function createLive2DStage({ onTap } = {}) {
 
   let pixiApp = null;
   let currentModel = null;
+  let baseModelWidth = 1000;
+  let baseModelHeight = 1000;
   let activePresetKey = 'angel';
   let activeCustomUrl = '';
   let isFallbackSvg = false;
   let isLowPower = true;
+  let isNightMode = false;
   let loadSeq = 0;
+
+  function getTargetMaxFps() {
+    if (isNightMode) return 12;
+    return isLowPower ? 24 : 30;
+  }
 
   // Real-time animated state
   let targetMouth = 0;
@@ -283,7 +291,7 @@ export function createLive2DStage({ onTap } = {}) {
     if (pixiApp) {
       pixiApp.renderer.resolution = resolution;
       pixiApp.renderer.resize(width, height);
-      pixiApp.ticker.maxFPS = isLowPower ? 24 : 30;
+      pixiApp.ticker.maxFPS = getTargetMaxFps();
       return pixiApp;
     }
 
@@ -299,7 +307,7 @@ export function createLive2DStage({ onTap } = {}) {
       preserveDrawingBuffer: false,
     });
 
-    pixiApp.ticker.maxFPS = isLowPower ? 24 : 30;
+    pixiApp.ticker.maxFPS = getTargetMaxFps();
     pixiApp.ticker.add(driveOrganicIdleFocus);
 
     // Mute built-in Japanese sample sounds inside models like Haru
@@ -312,12 +320,15 @@ export function createLive2DStage({ onTap } = {}) {
 
   function fitModel() {
     if (!currentModel || !pixiApp) return;
-    const width = Math.max(pane.clientWidth, 260);
-    const height = Math.max(pane.clientHeight, 260);
+    const rect = pane.getBoundingClientRect();
+    const width = Math.max(Math.round(rect.width || pane.clientWidth), 260);
+    const height = Math.max(Math.round(rect.height || pane.clientHeight), 260);
     pixiApp.renderer.resize(width, height);
 
-    const origW = currentModel.internalModel?.originalWidth || currentModel.width || 1000;
-    const origH = currentModel.internalModel?.originalHeight || currentModel.height || 1000;
+    // Always scale from the immutable unscaled dimensions captured at model load;
+    // never read currentModel.width/height after scaling or every resize will compound zoom!
+    const origW = Math.max(1, baseModelWidth);
+    const origH = Math.max(1, baseModelHeight);
     const preset = MODEL_PRESETS[activePresetKey] || { scaleBoost: 1.25, yRatio: 0.06 };
 
     const scaleByH = (height / origH) * preset.scaleBoost;
@@ -485,18 +496,52 @@ export function createLive2DStage({ onTap } = {}) {
 
     destroyModel();
 
+    let timedOut = false;
+    let timeoutHandle = null;
     try {
+      // Attach late-cleanup directly to Live2DModel.from() so a slow model resolving after
+      // the 20s timeout is always destroyed and never leaks GPU textures on 2GB tablets.
+      const modelPromise = window.PIXI.live2d.Live2DModel.from(url, { autoInteract: false }).then((loaded) => {
+        if (timedOut || seq !== loadSeq) {
+          try {
+            loaded.destroy({ children: true, texture: true, baseTexture: true });
+          } catch {
+            // Ignore cleanup errors
+          }
+          return null;
+        }
+        return loaded;
+      });
+
       const model = await Promise.race([
-        window.PIXI.live2d.Live2DModel.from(url, { autoInteract: false }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('Live2D 加载超时')), 20000)),
+        modelPromise,
+        new Promise((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            timedOut = true;
+            reject(new Error('Live2D 加载超时'));
+          }, 20000);
+        }),
       ]);
 
-      if (seq !== loadSeq) {
-        model.destroy({ children: true, texture: true, baseTexture: true });
+      if (!model || seq !== loadSeq) {
         return;
       }
 
       currentModel = model;
+      // Capture immutable unscaled model dimensions ONCE before any scale.set() runs
+      const rawW =
+        model.internalModel?.originalWidth ||
+        model.internalModel?.width ||
+        (model.scale?.x ? model.width / model.scale.x : model.width) ||
+        1000;
+      const rawH =
+        model.internalModel?.originalHeight ||
+        model.internalModel?.height ||
+        (model.scale?.y ? model.height / model.scale.y : model.height) ||
+        1000;
+      baseModelWidth = Number.isFinite(rawW) && rawW > 10 ? rawW : 1000;
+      baseModelHeight = Number.isFinite(rawH) && rawH > 10 ? rawH : 1000;
+
       pixiApp.stage.addChild(model);
       fitModel();
 
@@ -512,6 +557,11 @@ export function createLive2DStage({ onTap } = {}) {
       console.warn('[Live2D] Load failed, falling back to SVG:', err);
       if (seq === loadSeq) {
         showSvgFallback('🌸 备用萌妹（模型加载失败）');
+      }
+    } finally {
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+        timeoutHandle = null;
       }
     }
   }
@@ -818,14 +868,20 @@ export function createLive2DStage({ onTap } = {}) {
     showSvgFallback('🌸 备用萌妹（显存已回收）');
   });
 
-  // Resize observer (debounced for low-end tablets)
+  // Resize observer + window resize & fullscreenchange fallback (debounced for old tablets)
   let resizeTimer = null;
-  window.addEventListener('resize', () => {
+  const scheduleFit = () => {
     if (resizeTimer) clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       if (!isFallbackSvg) fitModel();
-    }, 180);
-  });
+    }, 80);
+  };
+  window.addEventListener('resize', scheduleFit);
+  document.addEventListener('fullscreenchange', scheduleFit);
+  if (typeof ResizeObserver === 'function' && pane) {
+    const ro = new ResizeObserver(scheduleFit);
+    ro.observe(pane);
+  }
 
   // Pause rendering when browser tab goes to background to save battery/RAM
   document.addEventListener('visibilitychange', () => {
@@ -837,11 +893,20 @@ export function createLive2DStage({ onTap } = {}) {
     }
   });
 
+  function setNightMode(nextNight) {
+    isNightMode = Boolean(nextNight);
+    if (pixiApp && pixiApp.ticker) {
+      pixiApp.ticker.maxFPS = getTargetMaxFps();
+    }
+  }
+
   return {
     loadModel,
+    resize: fitModel,
     setMouthOpen,
     setEmotion,
     setDefaultIdleEmotion,
+    setNightMode,
     triggerMotion,
     setStageAura,
     getState: () => ({ currentEmotion, defaultIdleEmotion, isFallbackSvg, activePresetKey, activeCustomUrl }),

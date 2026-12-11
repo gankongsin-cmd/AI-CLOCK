@@ -36,6 +36,14 @@ export const PERSONALITY_PRESETS = {
       weather: '小恐龙，{master}问你外面天气怎么样呢，快去看看吧！',
       battery: '小恐龙，快帮{master}看看平板还有多少电吧！',
     },
+    hourlyLines: {
+      morning: '新的一天元气满满哦{master}，记得吃早餐喝杯水！',
+      noon: '中午啦{master}，不管多忙都要好好吃顿午饭哦！',
+      afternoon: '下午茶时间到啦，{master}快伸个懒腰活动一下肩膀吧！',
+      evening: '傍晚啦{master}，辛苦一天了，今晚好好放松一下吧！',
+      night: '夜深啦{master}，早点洗漱准备休息，不要熬夜哦！',
+    },
+    wakeReply: '我在呢{master}！直接说有什么事就好啦！',
     tapLines: {
       head_pat: {
         normal: [
@@ -174,6 +182,14 @@ export const PERSONALITY_PRESETS = {
       weather: '小恐龙，快帮{master}查查外面天气，别让我等太久哦！',
       battery: '小恐龙，看看平板还有多少电，可不许断电离开{master}呢！',
     },
+    hourlyLines: {
+      morning: '又是一个只属于我们两个的早晨呢{master}，今天眼里也只准有我哦！',
+      noon: '中午啦{master}，乖乖去吃饭，吃饭的时候也要想着我呢。',
+      afternoon: '下午啦{master}，我一直都在桌面上看着你，累了就看看我吧。',
+      evening: '傍晚啦{master}，忙完就赶紧回来陪我，不许偷偷看别人哦！',
+      night: '夜深啦{master}，早点休息吧，今晚梦里也只能梦到我哦。',
+    },
+    wakeReply: '嗯哼，我在呢{master}，叫我的名字好开心呀，快说吧！',
     tapLines: {
       head_pat: {
         normal: [
@@ -304,6 +320,14 @@ export const PERSONALITY_PRESETS = {
       weather: '小恐龙，麻烦帮{master}看看外面的实时天气呀。',
       battery: '小恐龙，帮{master}确认一下平板还剩多少电量吧。',
     },
+    hourlyLines: {
+      morning: '上午好呀{master}，慢慢来不着急，愿你今天一切顺心。',
+      noon: '中午啦{master}，记得放下手里的事情好好吃顿热饭哦。',
+      afternoon: '下午好{master}，稍微歇口气，喝杯温水放松一下眼睛吧。',
+      evening: '傍晚啦{master}，辛苦一整天了，回家好好休息呀。',
+      night: '夜深了{master}，别太劳累，早点盖好被子安稳睡一觉吧。',
+    },
+    wakeReply: '我在听呢{master}，有什么想聊的都可以慢慢告诉我。',
     tapLines: {
       head_pat: {
         normal: [
@@ -424,6 +448,14 @@ export const PERSONALITY_PRESETS = {
       weather: '喂小恐龙，快去帮{master}查查天气，别磨磨蹭蹭的！',
       battery: '喂小恐龙，快看看平板还剩多少电啦！',
     },
+    hourlyLines: {
+      morning: '喂，都这个点了别偷懒哦{master}，快打起精神来！',
+      noon: '中午啦笨蛋{master}，还不去吃饭，饿坏了本小姐可不管你！',
+      afternoon: '下午啦，稍微休息一下喝口水吧，哼，才不是特意关心你呢！',
+      evening: '傍晚了，今天还算努力吧，赶紧忙完好好歇着去！',
+      night: '这么晚还不去睡觉，笨蛋吗！快去洗漱休息啦！',
+    },
+    wakeReply: '干嘛叫我呀笨蛋{master}？哼，有事快说，我听着呢！',
     tapLines: {
       head_pat: {
         normal: [

@@ -9,6 +9,11 @@ const PREROLL_CHUNKS = 8;
 const STT_TIMEOUT_MS = 15000;
 const POST_TTS_COOLDOWN_MS = 480;
 const DUPLICATE_TRANSCRIPT_WINDOW_MS = 2500;
+const COMMAND_MODE_DURATION_MS = 10500;
+
+const RE_COMMAND_MODE = /(?:进入|开启|打开|切换到?)?功能模式/;
+const RE_COMMAND_MODE_LEADING = /^(?:帮我|给我|请|快|现在)?(?:进入|开启|打开|切换到?)?功能模式/;
+const RE_COMMAND_EXIT = /^(?:退出|取消|算了|没事了|不用了|结束|退出功能模式)[，,。.!！?？~～\s]*$/;
 
 function fetchWithTimeout(url, options = {}, timeoutMs = STT_TIMEOUT_MS) {
   const controller = new AbortController();
@@ -97,32 +102,137 @@ function sanitizeTranscript(raw) {
     .trim();
 }
 
-function applyWakeWordFilter(text, wakeWordsRaw) {
-  const cleaned = sanitizeTranscript(text);
-  // Ignore pure punctuation or 1-char noise coughs
-  const meaningful = cleaned.replace(/[，。！？、,.!?\s~～…]/g, '');
-  if (meaningful.length < 2) return null;
+const RE_HOT_DISMISS =
+  /^(?:好了|好啦|行了|可以了|谢谢|谢谢你|谢啦|拜拜|再见|先休息|休息吧|退下|退下吧|没事了|没事啦|先这样|安静|别听了)(?:[，,、\s]*(?:谢谢|谢谢你|拜拜|再见|先休息|休息吧|没事了|没事啦|先这样))?[，,。.!！?？~～\s]*$/;
 
-  const list = String(wakeWordsRaw || '')
+export function getEffectiveWakeWords(cfg) {
+  const manual = String(cfg?.wakeWords || '')
     .split(/[,，、\s]+/)
     .map((s) => s.trim())
     .filter(Boolean);
-
-  if (list.length === 0) return cleaned;
-
-  const lower = cleaned.toLowerCase();
-  for (const w of list) {
-    const idx = lower.indexOf(w.toLowerCase());
-    if (idx !== -1) {
-      const stripped = cleaned.slice(idx + w.length).replace(/^[，,、。\s]+/, '').trim();
-      return stripped || cleaned;
+  const name = String(cfg?.name || '爱莉').trim();
+  const list = [...manual];
+  if (name && !list.includes(name)) {
+    list.unshift(name);
+  }
+  // Helpful Chinese STT homophones for default name "爱莉"
+  if (name === '爱莉') {
+    for (const alias of ['爱丽', '艾莉', '艾丽']) {
+      if (!list.includes(alias)) list.push(alias);
     }
   }
-  return null;
+  return list;
+}
+
+export function evaluateWakeGate(rawText, cfg, { hotUntil = 0, now = Date.now() } = {}) {
+  const cleaned = sanitizeTranscript(rawText);
+  const meaningful = cleaned.replace(/[，。！？、,.!?\s~～…]/g, '');
+  if (meaningful.length < 2) {
+    return { accepted: false, text: '', wokeOnly: false, enteredHot: false, exitedHot: false };
+  }
+
+  const listenMode = cfg?.listenMode || 'free';
+  if (listenMode === 'free') {
+    return { accepted: true, text: cleaned, wokeOnly: false, enteredHot: false, exitedHot: false };
+  }
+
+  const wakeList = getEffectiveWakeWords(cfg);
+  const lower = cleaned.toLowerCase();
+  for (const w of wakeList) {
+    const idx = lower.indexOf(w.toLowerCase());
+    if (idx !== -1) {
+      const stripped = cleaned
+        .slice(idx + w.length)
+        .replace(/^[，,、。！？!?\s~～呀啊呢啦哦]+/, '')
+        .trim();
+      const strippedMeaningful = stripped.replace(/[，。！？、,.!?\s~～…]/g, '');
+      const enteredHot = listenMode === 'wake_hot';
+      if (strippedMeaningful.length >= 2) {
+        return { accepted: true, text: stripped, wokeOnly: false, enteredHot, exitedHot: false };
+      }
+      return { accepted: true, text: '', wokeOnly: true, enteredHot, exitedHot: false };
+    }
+  }
+
+  if (listenMode === 'wake_hot' && now < hotUntil) {
+    if (RE_HOT_DISMISS.test(cleaned)) {
+      return { accepted: false, text: '', wokeOnly: false, enteredHot: false, exitedHot: true };
+    }
+    return { accepted: true, text: cleaned, wokeOnly: false, enteredHot: true, exitedHot: false };
+  }
+
+  return { accepted: false, text: '', wokeOnly: false, enteredHot: false, exitedHot: false };
+}
+
+export function detectCommandModeTrigger(rawText, cfg, { hotUntil = 0, now = Date.now() } = {}) {
+  const cleaned = sanitizeTranscript(rawText);
+  if (!cleaned || !RE_COMMAND_MODE.test(cleaned)) return null;
+
+  const listenMode = cfg?.listenMode || 'free';
+  const wakeList = getEffectiveWakeWords(cfg);
+  const lower = cleaned.toLowerCase();
+  const hasWakeWord = wakeList.some((w) => lower.includes(w.toLowerCase()));
+  const isLeadingTrigger = RE_COMMAND_MODE_LEADING.test(cleaned);
+
+  // Require either calling her name + "功能模式" (works in all modes) OR leading "功能模式" in free/hot mode
+  // so casual chat like "这个手机的功能模式挺多" never misfires
+  if (!hasWakeWord) {
+    if (listenMode !== 'free' && !(listenMode === 'wake_hot' && now < hotUntil)) {
+      return null;
+    }
+    if (!isLeadingTrigger) {
+      return null;
+    }
+  }
+
+  const m = cleaned.match(RE_COMMAND_MODE);
+  const tail = m
+    ? cleaned
+        .slice(m.index + m[0].length)
+        .replace(/^[，,、。！？!?\s~～呀啊呢啦哦]+/, '')
+        .trim()
+    : '';
+  const tailMeaningful = tail.replace(/[，。！？、,.!?\s~～…]/g, '');
+
+  return {
+    matched: true,
+    inlineCommand: tailMeaningful.length >= 2 ? tail : '',
+  };
+}
+
+// Deduplicates cumulative isFinal chunks emitted by older Android Chrome WebSpeech engines
+// (e.g., "今天" followed by "今天天气" -> "今天天气" instead of "今天 今天天气")
+export function mergeFinalTranscriptChunk(pendingText, lastChunk, nextChunk) {
+  const prev = String(pendingText || '').trim();
+  const last = String(lastChunk || '').trim();
+  const next = String(nextChunk || '').trim();
+  if (!next) return { pending: prev, lastChunk: last, changed: false };
+  if (next === last) return { pending: prev, lastChunk: last, changed: false };
+
+  if (last && next.startsWith(last)) {
+    const merged = prev.endsWith(last)
+      ? `${prev.slice(0, prev.length - last.length)}${next}`.trim()
+      : `${prev} ${next.slice(last.length)}`.trim();
+    return { pending: merged, lastChunk: next, changed: true };
+  }
+  if (last && last.endsWith(next)) {
+    return { pending: prev, lastChunk: last, changed: false };
+  }
+
+  return {
+    pending: prev ? `${prev} ${next}` : next,
+    lastChunk: next,
+    changed: true,
+  };
 }
 
 export function createHandsFreeListener({
   onTranscript,
+  onWakeOnly,
+  onHotExit,
+  onCommandModeEnter,
+  onCommandInput,
+  onCommandModeExit,
   onInterim,
   onLevel,
   onStatus,
@@ -132,6 +242,12 @@ export function createHandsFreeListener({
   let active = false;
   let paused = false;
   let mode = 'webspeech';
+  let hotStandbyUntil = 0;
+  let pendingHotRefreshOnResume = false;
+  let hotTickTimer = null;
+  let commandModeUntil = 0;
+  let pendingCommandArmOnResume = false;
+  let commandTickTimer = null;
 
   // Cloud VAD resources
   let mediaStream = null;
@@ -164,6 +280,221 @@ export function createHandsFreeListener({
   let lastFinalChunk = '';
   let lastSubmittedText = '';
   let lastSubmittedAt = 0;
+
+  function stopHotTick() {
+    if (hotTickTimer) {
+      clearInterval(hotTickTimer);
+      hotTickTimer = null;
+    }
+  }
+
+  function stopCommandTick() {
+    if (commandTickTimer) {
+      clearInterval(commandTickTimer);
+      commandTickTimer = null;
+    }
+  }
+
+  function isInCommandMode() {
+    return pendingCommandArmOnResume || Date.now() < commandModeUntil;
+  }
+
+  function getIdleListeningLabel() {
+    if (Date.now() < commandModeUntil) {
+      const remSec = Math.min(10, Math.max(1, Math.ceil((commandModeUntil - Date.now()) / 1000)));
+      return `🛠️ 功能模式 (${remSec}s) · 请说指令（如6点半叫我 / 倒计时3分钟）`;
+    }
+    const listenMode = config?.listenMode || 'free';
+    const wakeName = getEffectiveWakeWords(config)[0] || config?.name || '爱莉';
+    if (listenMode === 'wake_strict') {
+      return `待唤醒（每句必喊「${wakeName}」）`;
+    }
+    if (listenMode === 'wake_hot') {
+      const remSec = Math.ceil((hotStandbyUntil - Date.now()) / 1000);
+      if (remSec > 0) {
+        return `热待机中 (${remSec}s) · 可直接追问`;
+      }
+      return `待唤醒 · 喊「${wakeName}」开始连续对话`;
+    }
+    return mode === 'webspeech'
+      ? '自由监听中（浏览器语音）· 随时说话'
+      : '自由云端监听中 · 随时对我说话';
+  }
+
+  function emitIdleStatus() {
+    if (active && !paused && typeof onStatus === 'function') {
+      onStatus('listening', getIdleListeningLabel());
+    }
+  }
+
+  function startCommandCountdown() {
+    commandModeUntil = Date.now() + COMMAND_MODE_DURATION_MS;
+    pendingCommandArmOnResume = false;
+    stopCommandTick();
+    emitIdleStatus();
+    commandTickTimer = setInterval(() => {
+      if (!active) {
+        stopCommandTick();
+        return;
+      }
+      if (paused) return;
+      if (Date.now() >= commandModeUntil) {
+        // Hold window open briefly if user is actively mid-sentence so last-second commands never drop!
+        if (isCapturing || pendingFinalText || latestInterimText) {
+          commandModeUntil = Date.now() + 2500;
+          return;
+        }
+        commandModeUntil = 0;
+        stopCommandTick();
+        if (typeof onCommandModeExit === 'function') {
+          onCommandModeExit('timeout');
+        }
+        emitIdleStatus();
+      } else {
+        emitIdleStatus();
+      }
+    }, 1000);
+  }
+
+  function armCommandMode() {
+    if (paused) {
+      // Wait until Angel finishes saying "主人，在！" before counting down 10 full seconds
+      pendingCommandArmOnResume = true;
+      commandModeUntil = 0;
+      stopCommandTick();
+    } else {
+      startCommandCountdown();
+    }
+  }
+
+  function exitCommandMode() {
+    commandModeUntil = 0;
+    pendingCommandArmOnResume = false;
+    stopCommandTick();
+  }
+
+  function activateHotStandby() {
+    if ((config?.listenMode || 'free') !== 'wake_hot') return;
+    const sec = Math.max(10, Math.min(90, Number(config?.hotStandbySec) || 25));
+    hotStandbyUntil = Date.now() + sec * 1000;
+    pendingHotRefreshOnResume = false;
+    stopHotTick();
+    emitIdleStatus();
+    hotTickTimer = setInterval(() => {
+      if (!active || (config?.listenMode || 'free') !== 'wake_hot') {
+        stopHotTick();
+        return;
+      }
+      if (paused) return;
+      if (Date.now() >= hotStandbyUntil) {
+        hotStandbyUntil = 0;
+        stopHotTick();
+        emitIdleStatus();
+      } else {
+        emitIdleStatus();
+      }
+    }, 1000);
+  }
+
+  function clearHotStandby() {
+    hotStandbyUntil = 0;
+    pendingHotRefreshOnResume = false;
+    stopHotTick();
+  }
+
+  async function dispatchRecognizedText(rawText) {
+    const cleaned = sanitizeTranscript(rawText);
+    const meaningful = cleaned.replace(/[，。！？、,.!?\s~～…]/g, '');
+    if (meaningful.length < 2) {
+      emitIdleStatus();
+      return false;
+    }
+
+    // 1) Already inside 10-second Command Mode: bypass wake word and route directly to functional handler!
+    if (Date.now() < commandModeUntil) {
+      if (RE_COMMAND_EXIT.test(cleaned)) {
+        exitCommandMode();
+        if (typeof onCommandModeExit === 'function') {
+          onCommandModeExit('cancelled');
+        }
+        emitIdleStatus();
+        return true;
+      }
+      const now = Date.now();
+      if (cleaned === lastSubmittedText && now - lastSubmittedAt < DUPLICATE_TRANSCRIPT_WINDOW_MS) {
+        emitIdleStatus();
+        return false;
+      }
+      lastSubmittedText = cleaned;
+      lastSubmittedAt = now;
+      // Pause countdown while command is being processed
+      exitCommandMode();
+      if (typeof onCommandInput === 'function') {
+        await onCommandInput(cleaned);
+      }
+      return true;
+    }
+
+    // 2) Check for "爱莉，功能模式" trigger (works in all 3 listen modes!)
+    const cmdTrigger = detectCommandModeTrigger(cleaned, config, { hotUntil: hotStandbyUntil });
+    if (cmdTrigger && cmdTrigger.matched) {
+      const now = Date.now();
+      if (cleaned === lastSubmittedText && now - lastSubmittedAt < DUPLICATE_TRANSCRIPT_WINDOW_MS) {
+        emitIdleStatus();
+        return false;
+      }
+      lastSubmittedText = cleaned;
+      lastSubmittedAt = now;
+      if (cmdTrigger.inlineCommand) {
+        if (typeof onCommandInput === 'function') {
+          await onCommandInput(cmdTrigger.inlineCommand);
+        }
+      } else if (typeof onCommandModeEnter === 'function') {
+        await onCommandModeEnter();
+      }
+      return true;
+    }
+
+    const gate = evaluateWakeGate(rawText, config, { hotUntil: hotStandbyUntil });
+    if (gate.exitedHot) {
+      clearHotStandby();
+      if (typeof onHotExit === 'function') {
+        onHotExit();
+      }
+      emitIdleStatus();
+      return false;
+    }
+
+    if (!gate.accepted) {
+      emitIdleStatus();
+      return false;
+    }
+
+    if (gate.enteredHot) {
+      pendingHotRefreshOnResume = true;
+      activateHotStandby();
+    }
+
+    if (gate.wokeOnly) {
+      if (typeof onWakeOnly === 'function') {
+        await onWakeOnly();
+      }
+      return true;
+    }
+
+    const now = Date.now();
+    if (gate.text === lastSubmittedText && now - lastSubmittedAt < DUPLICATE_TRANSCRIPT_WINDOW_MS) {
+      emitIdleStatus();
+      return false;
+    }
+
+    lastSubmittedText = gate.text;
+    lastSubmittedAt = now;
+    if (typeof onTranscript === 'function') {
+      await onTranscript(gate.text);
+    }
+    return true;
+  }
 
   function cleanupVad() {
     if (processorNode) {
@@ -294,9 +625,7 @@ export function createHandsFreeListener({
     const totalSamples = chunks.reduce((acc, c) => acc + c.length, 0);
     const durationSec = totalSamples / TARGET_SAMPLE_RATE;
     if (durationSec < MIN_UTTERANCE_SEC) {
-      if (active && !paused && typeof onStatus === 'function') {
-        onStatus('listening', '待机监听中 · 随时对我说话');
-      }
+      emitIdleStatus();
       return;
     }
 
@@ -311,15 +640,12 @@ export function createHandsFreeListener({
       // Guard against listener being stopped while cloud STT was in flight
       if (!active) return;
 
-      const filtered = applyWakeWordFilter(rawText, config.wakeWords);
+      const dispatched = await dispatchRecognizedText(rawText);
 
-      if (filtered) {
+      if (dispatched) {
         consecutiveMaxEmptyCount = 0;
-        if (typeof onTranscript === 'function') {
-          await onTranscript(filtered);
-        }
       } else {
-        // Protect against steady fan/TV background noise locking into a 11s STT loop
+        // Protect against steady fan/TV background noise locking into a 9s STT loop
         if (hitMaxDuration) {
           consecutiveMaxEmptyCount += 1;
           ambientFloor = Math.min(0.085, Math.max(ambientFloor * 1.35, avgRms * 0.85));
@@ -327,9 +653,7 @@ export function createHandsFreeListener({
             noiseBackoffUntil = performance.now() + 3000;
           }
         }
-        if (active && !paused && typeof onStatus === 'function') {
-          onStatus('listening', '待机监听中 · 随时对我说话');
-        }
+        emitIdleStatus();
       }
     } catch (err) {
       if (!active) return;
@@ -456,9 +780,7 @@ export function createHandsFreeListener({
       }
     };
 
-    if (typeof onStatus === 'function') {
-      onStatus('listening', '免手动云端监听中 · 随时对我说话');
-    }
+    emitIdleStatus();
   }
 
   function startWebSpeechInstance() {
@@ -495,27 +817,11 @@ export function createHandsFreeListener({
       // Tear down the stuck continuous session immediately so Chrome cannot emit a delayed duplicate isFinal later
       cleanupWebSpeech();
 
-      const filtered = applyWakeWordFilter(combined, config.wakeWords);
-      const now = Date.now();
-      const isDup =
-        Boolean(filtered) &&
-        filtered === lastSubmittedText &&
-        now - lastSubmittedAt < DUPLICATE_TRANSCRIPT_WINDOW_MS;
+      await dispatchRecognizedText(combined);
 
-      if (filtered && !isDup && typeof onTranscript === 'function') {
-        lastSubmittedText = filtered;
-        lastSubmittedAt = now;
-        await onTranscript(filtered);
-        // If onTranscript didn't pause/stop us (e.g. skipped because busy), smoothly resume listening
-        if (active && !paused && !recognition) {
-          restartTimer = setTimeout(() => {
-            if (active && !paused && !recognition) startWebSpeechInstance();
-          }, 260);
-        }
-      } else if (active && !paused) {
-        if (typeof onStatus === 'function') {
-          onStatus('listening', '免手动监听中（浏览器语音）· 随时说话');
-        }
+      // If dispatch didn't pause/stop us (e.g. cold wake-mode miss or dismissed), smoothly resume listening
+      if (active && !paused && !recognition) {
+        emitIdleStatus();
         restartTimer = setTimeout(() => {
           if (active && !paused && !recognition) startWebSpeechInstance();
         }, 260);
@@ -524,35 +830,29 @@ export function createHandsFreeListener({
 
     rec.onstart = () => {
       if (recognition !== rec) return;
-      if (active && !paused && typeof onStatus === 'function') {
-        onStatus('listening', '免手动监听中（浏览器语音）· 随时说话');
-      }
+      emitIdleStatus();
     };
 
     rec.onresult = (event) => {
       if (recognition !== rec || !active || paused) return;
 
       let interimText = '';
-      let finalAdded = '';
+      let hadFinalUpdate = false;
 
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
         const text = String(res[0]?.transcript || '').trim();
         if (!text) continue;
         if (res.isFinal) {
-          // Guard against old Android Chromium duplicate isFinal bug
-          if (text !== lastFinalChunk) {
-            finalAdded = finalAdded ? `${finalAdded} ${text}` : text;
-            lastFinalChunk = text;
-          }
+          const merged = mergeFinalTranscriptChunk(pendingFinalText, lastFinalChunk, text);
+          pendingFinalText = merged.pending;
+          lastFinalChunk = merged.lastChunk;
+          if (merged.changed) hadFinalUpdate = true;
         } else {
           interimText = interimText ? `${interimText} ${text}` : text;
         }
       }
 
-      if (finalAdded) {
-        pendingFinalText = `${pendingFinalText} ${finalAdded}`.trim();
-      }
       latestInterimText = interimText;
 
       const combinedNow = `${pendingFinalText} ${latestInterimText}`.replace(/\s+/g, ' ').trim();
@@ -581,7 +881,7 @@ export function createHandsFreeListener({
       }
 
       // Fast path when Chrome DOES finalize promptly and no trailing interim remains
-      if (finalAdded && !latestInterimText) {
+      if (hadFinalUpdate && !latestInterimText) {
         if (interimFlushTimer) clearTimeout(interimFlushTimer);
         interimFlushTimer = setTimeout(() => {
           commitWebSpeechUtterance(rec);
@@ -656,6 +956,8 @@ export function createHandsFreeListener({
   function stop() {
     active = false;
     paused = false;
+    clearHotStandby();
+    exitCommandMode();
     cleanupVad();
     cleanupWebSpeech();
     if (typeof onLevel === 'function') onLevel(0, 0.035);
@@ -667,10 +969,20 @@ export function createHandsFreeListener({
     paused = Boolean(nextPaused);
     if (prev === paused) return;
 
+    if (!paused) {
+      if (pendingCommandArmOnResume) {
+        startCommandCountdown();
+      } else if (pendingHotRefreshOnResume && (config?.listenMode || 'free') === 'wake_hot') {
+        // Grant a fresh full hot-standby window starting right after AI finishes speaking!
+        activateHotStandby();
+      }
+    }
+
     if (mode === 'webspeech') {
       if (paused) {
         cleanupWebSpeech();
       } else {
+        emitIdleStatus();
         // 450ms echo cooldown after TTS stops
         restartTimer = setTimeout(() => {
           if (active && !paused) startWebSpeechInstance();
@@ -688,9 +1000,7 @@ export function createHandsFreeListener({
         // Post-TTS echo cooldown prevents tablet speaker reverb from re-triggering VAD
         preRoll = [];
         resumeCooldownUntil = performance.now() + POST_TTS_COOLDOWN_MS;
-        if (typeof onStatus === 'function') {
-          onStatus('listening', '免手动云端监听中 · 随时对我说话');
-        }
+        emitIdleStatus();
       }
     }
   }
@@ -729,11 +1039,21 @@ export function createHandsFreeListener({
     stop,
     setPaused,
     probeMicrophonePermission,
+    getIdleListeningLabel,
+    clearHotStandby,
+    armCommandMode,
+    exitCommandMode,
+    isInCommandMode,
+    isHotStandby: () => (config?.listenMode || 'free') === 'wake_hot' && Date.now() < hotStandbyUntil,
     isActive: () => active,
     isPaused: () => paused,
     getMode: () => mode,
     updateConfig: (cfg) => {
       config = cfg;
+      if ((cfg?.listenMode || 'free') !== 'wake_hot') {
+        clearHotStandby();
+      }
+      emitIdleStatus();
     },
   };
 }

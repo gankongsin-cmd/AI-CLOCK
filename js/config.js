@@ -95,11 +95,14 @@ export const DEFAULT_CONFIG = {
   modelPreset: 'angel',
   customModelUrl: '',
   theme: 'midnight',
+  layoutMode: 'auto', // 'auto' | 'tablet' | 'phone'
   timeFormat: '12h', // '12h' | '24h'
   lowPower: true,
   nightDimEnabled: true,
   nightDimStart: 23,
   nightDimEnd: 7,
+  nightMuteMic: true,
+  hourlyChimeEnabled: true,
 
   // Local Weather (Open-Meteo, free & no API key)
   weatherEnabled: true,
@@ -135,8 +138,10 @@ export const DEFAULT_CONFIG = {
   fastFillerEnabled: true,
   dinoRelayEnabled: true,
 
-  // Hands-free STT
+  // Hands-free STT & Listen Trigger Modes
   sttProvider: 'webspeech', // webspeech | siliconflow (cn only)
+  listenMode: 'free', // free | wake_hot | wake_strict
+  hotStandbySec: 25,
   wakeWords: '',
   vadThreshold: 0.035,
   vadSilenceSec: 1.1,
@@ -182,8 +187,11 @@ function normalizeConfig(raw) {
     ? merged.personalityPreset
     : 'genki';
   merged.siliconflowRegion = merged.siliconflowRegion === 'cn' ? 'cn' : 'intl';
+  merged.layoutMode = ['auto', 'tablet', 'phone'].includes(merged.layoutMode) ? merged.layoutMode : 'auto';
   merged.timeFormat = merged.timeFormat === '24h' ? '24h' : '12h';
   merged.nightDimEnabled = merged.nightDimEnabled !== false;
+  merged.nightMuteMic = merged.nightMuteMic !== false;
+  merged.hourlyChimeEnabled = merged.hourlyChimeEnabled !== false;
 
   const startH = Number(merged.nightDimStart);
   const endH = Number(merged.nightDimEnd);
@@ -214,6 +222,13 @@ function normalizeConfig(raw) {
   merged.fastFillerEnabled = merged.fastFillerEnabled !== false;
   merged.dinoRelayEnabled = merged.dinoRelayEnabled !== false;
   merged.sttProvider = merged.sttProvider === 'siliconflow' ? 'siliconflow' : 'webspeech';
+  merged.listenMode = ['free', 'wake_hot', 'wake_strict'].includes(merged.listenMode)
+    ? merged.listenMode
+    : merged.wakeWords && String(merged.wakeWords).trim()
+      ? 'wake_strict'
+      : 'free';
+  const hotSec = Number(merged.hotStandbySec);
+  merged.hotStandbySec = Number.isFinite(hotSec) ? Math.max(10, Math.min(90, Math.round(hotSec))) : 25;
 
   merged.masterName = String(merged.masterName || '').trim() || DEFAULT_CONFIG.masterName;
   merged.masterBirthday = String(merged.masterBirthday || '').trim();
