@@ -9,6 +9,7 @@ const DEFAULT_MAX_ENTRIES = 220;
 const DEFAULT_MAX_BYTES = 20 * 1024 * 1024; // 20 MB cap for 2GB old tablets
 const DEFAULT_HOT_RAM_MAX = 6; // Keep at most 6 recent clips (~200KB) in RAM
 const MAX_SINGLE_CLIP_BYTES = 2 * 1024 * 1024;
+const LRU_TOUCH_INTERVAL_MS = 60 * 60 * 1000; // Refresh IDB lastUsedAt at most once per hour to spare tablet eMMC flash
 
 export function buildTtsCacheKey({ model, voice, speed, input }) {
   const normSpeed = Number(speed || 1.08).toFixed(2);
@@ -29,6 +30,7 @@ export function createTtsCache({
   dbName = DB_NAME,
 } = {}) {
   const hotRam = new Map();
+  const lastIdbTouch = new Map();
   const fallbackMem = new Map(); // Used only when IndexedDB is unavailable
   let dbPromise = null;
   let idbUnavailable = typeof indexedDB === 'undefined';
@@ -161,22 +163,27 @@ export function createTtsCache({
         fallbackMem.delete(key);
         fallbackMem.set(key, { ...mem, lastUsedAt: Date.now() });
       } else if (!idbUnavailable) {
-        // Best-effort LRU timestamp refresh in IndexedDB without delaying playback
-        openDb().then((db) => {
-          if (!db) return;
-          try {
-            const tx = db.transaction(STORE_NAME, 'readwrite');
-            const store = tx.objectStore(STORE_NAME);
-            const getReq = store.get(key);
-            getReq.onsuccess = () => {
-              if (getReq.result) {
-                store.put({ ...getReq.result, lastUsedAt: Date.now() });
-              }
-            };
-          } catch {
-            // Ignore best-effort touch errors
-          }
-        });
+        const now = Date.now();
+        const prevTouch = lastIdbTouch.get(key) || 0;
+        if (now - prevTouch >= LRU_TOUCH_INTERVAL_MS) {
+          lastIdbTouch.set(key, now);
+          // Throttled best-effort LRU timestamp refresh in IndexedDB
+          openDb().then((db) => {
+            if (!db) return;
+            try {
+              const tx = db.transaction(STORE_NAME, 'readwrite');
+              const store = tx.objectStore(STORE_NAME);
+              const getReq = store.get(key);
+              getReq.onsuccess = () => {
+                if (getReq.result && now - (Number(getReq.result.lastUsedAt) || 0) >= LRU_TOUCH_INTERVAL_MS) {
+                  store.put({ ...getReq.result, lastUsedAt: now });
+                }
+              };
+            } catch {
+              // Ignore best-effort touch errors
+            }
+          });
+        }
       }
       return hot.slice(0);
     }
@@ -207,12 +214,18 @@ export function createTtsCache({
           touchHotRam(key, copy);
           resolve(copy);
 
-          // Update lastUsedAt asynchronously so playback is never blocked
-          try {
-            const touchTx = db.transaction(STORE_NAME, 'readwrite');
-            touchTx.objectStore(STORE_NAME).put({ ...rec, lastUsedAt: Date.now() });
-          } catch {
-            // Best-effort LRU timestamp refresh
+          // Update lastUsedAt at most once per hour so tablet eMMC flash isn't rewritten on every tap
+          const now = Date.now();
+          if (now - (Number(rec.lastUsedAt) || 0) >= LRU_TOUCH_INTERVAL_MS) {
+            lastIdbTouch.set(key, now);
+            try {
+              const touchTx = db.transaction(STORE_NAME, 'readwrite');
+              touchTx.objectStore(STORE_NAME).put({ ...rec, lastUsedAt: now });
+            } catch {
+              // Best-effort LRU timestamp refresh
+            }
+          } else {
+            lastIdbTouch.set(key, Number(rec.lastUsedAt) || now);
           }
         };
         req.onerror = () => resolve(null);
@@ -246,12 +259,14 @@ export function createTtsCache({
 
     const saved = await new Promise((resolve) => {
       try {
+        const now = Date.now();
+        lastIdbTouch.set(key, now);
         const tx = db.transaction(STORE_NAME, 'readwrite');
         tx.objectStore(STORE_NAME).put({
           key,
           buffer: safeBuf,
           size,
-          lastUsedAt: Date.now(),
+          lastUsedAt: now,
           text: String(meta.text || '').slice(0, 60),
         });
         tx.oncomplete = () => resolve(true);
@@ -302,6 +317,7 @@ export function createTtsCache({
 
   async function clear() {
     hotRam.clear();
+    lastIdbTouch.clear();
     fallbackMem.clear();
     const db = await openDb();
     if (!db) return;

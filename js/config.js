@@ -2,11 +2,14 @@ export const STORAGE_KEY = 'airi_desk_clock_config_v1';
 export const MEMORY_STORAGE_KEY = 'airi_desk_clock_memory_v1';
 export const MAX_FIXED_MEMORIES = 30;
 
+const LIVE2D_SAMPLES_CDN_BASE =
+  'https://cdn.jsdelivr.net/gh/Live2D/CubismWebSamples@b1de66b0b1f1cb881d95fb6158622aeb6a2827bd/Samples/Resources';
+
 export const MODEL_PRESETS = {
   angel: {
     name: '白发天使 · 曲奇小羊（本地内置）',
-    url: './models/白发天使/曲奇小羊.4096.model3.json',
-    lowPowerUrl: './models/白发天使/曲奇小羊.2048.model3.json',
+    url: './models/white-angel/angel.4096.model3.json',
+    lowPowerUrl: './models/white-angel/angel.2048.model3.json',
     scaleBoost: 1.24,
     yRatio: 0.05,
     yZoneOffset: 0.015,
@@ -14,21 +17,21 @@ export const MODEL_PRESETS = {
   },
   hiyori: {
     name: 'Hiyori 日和（AIRI 同款）',
-    url: 'https://cdn.jsdelivr.net/gh/Live2D/CubismWebSamples@develop/Samples/Resources/Hiyori/Hiyori.model3.json',
+    url: `${LIVE2D_SAMPLES_CDN_BASE}/Hiyori/Hiyori.model3.json`,
     scaleBoost: 1.32,
     yRatio: 0.06,
     yZoneOffset: 0,
   },
   mao: {
     name: 'Mao 魔法少女（超轻单贴图）',
-    url: 'https://cdn.jsdelivr.net/gh/Live2D/CubismWebSamples@develop/Samples/Resources/Mao/Mao.model3.json',
+    url: `${LIVE2D_SAMPLES_CDN_BASE}/Mao/Mao.model3.json`,
     scaleBoost: 1.18,
     yRatio: 0.07,
     yZoneOffset: 0.025,
   },
   haru: {
     name: 'Haru 春（温柔学姐）',
-    url: 'https://cdn.jsdelivr.net/gh/Live2D/CubismWebSamples@develop/Samples/Resources/Haru/Haru.model3.json',
+    url: `${LIVE2D_SAMPLES_CDN_BASE}/Haru/Haru.model3.json`,
     scaleBoost: 1.24,
     yRatio: 0.06,
     yZoneOffset: 0.01,
@@ -41,6 +44,10 @@ export const MODEL_PRESETS = {
     yZoneOffset: 0,
   },
 };
+
+export const DEEPSEEK_MODELS = [
+  { id: 'deepseek-chat', label: 'deepseek-chat（官方对话 · 低延迟推荐）' },
+];
 
 export const SILICONFLOW_MODELS = {
   intl: [
@@ -61,8 +68,25 @@ export function getSiliconFlowBaseUrl(cfg) {
     : 'https://api.siliconflow.com';
 }
 
-export function getDefaultLlmModel(siliconflowRegion = 'intl') {
-  return siliconflowRegion === 'cn' ? 'deepseek-ai/DeepSeek-V3' : 'deepseek-ai/DeepSeek-V3.2';
+export function getLlmModelsForProvider(llmProvider = 'deepseek', siliconflowRegion = 'intl') {
+  if (llmProvider === 'siliconflow') {
+    return SILICONFLOW_MODELS[siliconflowRegion === 'cn' ? 'cn' : 'intl'] || SILICONFLOW_MODELS.intl;
+  }
+  return DEEPSEEK_MODELS;
+}
+
+export function getDefaultLlmModel(llmProvider = 'deepseek', siliconflowRegion = 'intl') {
+  if (llmProvider === 'siliconflow') {
+    return siliconflowRegion === 'cn' ? 'deepseek-ai/DeepSeek-V3' : 'deepseek-ai/DeepSeek-V3.2';
+  }
+  return 'deepseek-chat';
+}
+
+export function getLlmEndpoint(cfg) {
+  if (cfg?.llmProvider === 'siliconflow') {
+    return `${getSiliconFlowBaseUrl(cfg)}/v1/chat/completions`;
+  }
+  return 'https://api.deepseek.com/v1/chat/completions';
 }
 
 export const DEFAULT_CONFIG = {
@@ -93,19 +117,23 @@ export const DEFAULT_CONFIG = {
   persistContext: true,
   autoSummarize: true,
 
-  // SiliconFlow Unified Cloud Config (one key powers LLM + CosyVoice2 TTS + voice cloning)
-  siliconflowRegion: 'intl', // intl (api.siliconflow.com) | cn (api.siliconflow.cn)
+  // Cloud Brain (supports official DeepSeek API OR SiliconFlow unified API)
+  llmProvider: 'deepseek', // deepseek | siliconflow
   llmKey: '',
-  llmModel: 'deepseek-ai/DeepSeek-V3.2',
+  llmModel: 'deepseek-chat',
   persona:
-    '你是住在桌面上的元气可爱、软萌贴心的二次元看板娘。说话自然简短（每次回复尽量控制在 1~3 句、45 字以内，适合语音播报），语气轻快甜美，偶尔用“呀、呢、啦、嘿嘿”，绝不使用 Markdown 符号、星号或表情符号。每次回复的最开头必须带上且仅带一个情绪标签：[happy]、[shy]、[surprised]、[thinking]、[sleepy]、[sad]、[jealous] 或 [normal]。',
+    '你是住在桌面上的元气可爱、软萌贴心的二次元看板娘，性格开朗活泼，语气轻快甜美，偶尔用“呀、呢、啦、嘿嘿”。',
 
-  // Emotional TTS: SiliconFlow CosyVoice2 (auto-fallback) or Browser Fallback only
+  // SiliconFlow Emotional TTS (CosyVoice2 + Voice Cloning; auto-reuses llmKey when llmProvider=siliconflow)
+  siliconflowRegion: 'intl', // intl (api.siliconflow.com) | cn (api.siliconflow.cn)
+  audioKey: '',
   ttsProvider: 'siliconflow', // siliconflow | browser
   ttsVoice: 'FunAudioLLM/CosyVoice2-0.5B:claire',
   ttsCustomVoice: '',
-  ttsSpeed: 1.08,
+  ttsSpeed: 1.0,
   ttsPitch: 1.22,
+  fastFillerEnabled: true,
+  dinoRelayEnabled: true,
 
   // Hands-free STT
   sttProvider: 'webspeech', // webspeech | siliconflow (cn only)
@@ -128,6 +156,25 @@ export function sanitizeFixedMemories(list) {
   return out;
 }
 
+function parseCoordinate(rawValue, min, max, fallback) {
+  const str = String(rawValue ?? '').trim();
+  if (str === '') return fallback;
+  const num = Number(str);
+  return Number.isFinite(num) && num >= min && num <= max ? num : fallback;
+}
+
+function inferLlmProvider(raw) {
+  if (raw?.llmProvider === 'deepseek' || raw?.llmProvider === 'siliconflow') {
+    return raw.llmProvider;
+  }
+  const key = String(raw?.llmKey || '').trim();
+  const model = String(raw?.llmModel || '').trim();
+  if (key.startsWith('pk-') || model.includes('/')) {
+    return 'siliconflow';
+  }
+  return 'deepseek';
+}
+
 function normalizeConfig(raw) {
   const merged = { ...DEFAULT_CONFIG, ...(raw || {}) };
   merged.name = String(merged.name || '').trim() || DEFAULT_CONFIG.name;
@@ -145,21 +192,27 @@ function normalizeConfig(raw) {
 
   merged.weatherEnabled = merged.weatherEnabled !== false;
   merged.weatherCity = String(merged.weatherCity || '').trim() || DEFAULT_CONFIG.weatherCity;
-  const lat = Number(merged.weatherLat);
-  const lon = Number(merged.weatherLon);
-  merged.weatherLat = Number.isFinite(lat) && lat >= -90 && lat <= 90 ? lat : DEFAULT_CONFIG.weatherLat;
-  merged.weatherLon = Number.isFinite(lon) && lon >= -180 && lon <= 180 ? lon : DEFAULT_CONFIG.weatherLon;
+  merged.weatherLat = parseCoordinate(merged.weatherLat, -90, 90, DEFAULT_CONFIG.weatherLat);
+  merged.weatherLon = parseCoordinate(merged.weatherLon, -180, 180, DEFAULT_CONFIG.weatherLon);
 
-  // Migrate legacy separate audioKey / old default deepseek-chat cleanly
-  const trimmedKey = String(merged.llmKey || '').trim() || String(merged.audioKey || '').trim();
-  merged.llmKey = trimmedKey;
+  merged.llmProvider = inferLlmProvider(raw);
+  merged.llmKey = String(merged.llmKey || '').trim();
+  merged.audioKey = String(merged.audioKey || '').trim();
+
   const rawModel = String(merged.llmModel || '').trim();
-  merged.llmModel =
-    !rawModel || rawModel === 'deepseek-chat'
-      ? getDefaultLlmModel(merged.siliconflowRegion)
-      : rawModel;
+  if (!rawModel) {
+    merged.llmModel = getDefaultLlmModel(merged.llmProvider, merged.siliconflowRegion);
+  } else if (merged.llmProvider === 'deepseek' && rawModel.includes('/')) {
+    merged.llmModel = 'deepseek-chat';
+  } else if (merged.llmProvider === 'siliconflow' && rawModel === 'deepseek-chat') {
+    merged.llmModel = getDefaultLlmModel('siliconflow', merged.siliconflowRegion);
+  } else {
+    merged.llmModel = rawModel;
+  }
 
   merged.ttsProvider = merged.ttsProvider === 'browser' ? 'browser' : 'siliconflow';
+  merged.fastFillerEnabled = merged.fastFillerEnabled !== false;
+  merged.dinoRelayEnabled = merged.dinoRelayEnabled !== false;
   merged.sttProvider = merged.sttProvider === 'siliconflow' ? 'siliconflow' : 'webspeech';
 
   merged.masterName = String(merged.masterName || '').trim() || DEFAULT_CONFIG.masterName;
@@ -253,8 +306,23 @@ export function clearMemoryState() {
   }
 }
 
+export function getLlmApiKey(cfg) {
+  const direct = String(cfg?.llmKey || '').trim();
+  if (direct) return direct;
+  if (cfg?.llmProvider === 'siliconflow') {
+    return String(cfg?.audioKey || '').trim();
+  }
+  return '';
+}
+
 export function getSiliconFlowKey(cfg) {
-  return String(cfg?.llmKey || cfg?.audioKey || '').trim();
+  const audio = String(cfg?.audioKey || '').trim();
+  if (audio) return audio;
+  const llm = String(cfg?.llmKey || '').trim();
+  if (cfg?.llmProvider === 'siliconflow' || llm.startsWith('pk-')) {
+    return llm;
+  }
+  return '';
 }
 
 export function getEffectiveAudioKey(cfg) {
@@ -262,7 +330,7 @@ export function getEffectiveAudioKey(cfg) {
 }
 
 export function hasCloudLlm(cfg) {
-  return Boolean(getSiliconFlowKey(cfg));
+  return Boolean(getLlmApiKey(cfg));
 }
 
 export function resolveSttMode(cfg) {

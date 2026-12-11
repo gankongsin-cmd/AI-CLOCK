@@ -1,0 +1,37 @@
+{
+  "Version": 3,
+  "FileReferences": {
+    "Moc": "angel.moc3",
+    "Textures": [
+      "textures_4096/texture_00.png"
+    ],
+    "Physics": "angel.physics3.json",
+    "DisplayInfo": "angel.cdi3.json",
+    "Motions": {
+      "Idle": [
+        {
+          "File": "chibang.motion3.json",
+          "FadeInTime": 0.5,
+          "FadeOutTime": 0.5
+        }
+      ]
+    }
+  },
+  "Groups": [
+    {
+      "Target": "Parameter",
+      "Name": "LipSync",
+      "Ids": [
+        "ParamMouthOpenY"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "EyeBlink",
+      "Ids": [
+        "ParamEyeLOpen",
+        "ParamEyeROpen"
+      ]
+    }
+  ]
+}

@@ -11,7 +11,7 @@
   <title>Airi Clock · 桌面萌妹语音时钟</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./css/style.css?v=20261210j">
+  <link rel="stylesheet" href="./css/style.css?v=20261211e">
 </head>
 <body>
   <div id="app" class="desk-shell">
@@ -189,7 +189,7 @@
         </div>
 
         <div id="avatar-loading" class="avatar-loading">正在加载 Live2D 角色...</div>
-        <div id="emotion-badge" class="emotion-badge" aria-hidden="true">🌸 待机中</div>
+        <div id="emotion-badge" class="emotion-badge">🌸 待机中</div>
       </section>
     </main>
 
@@ -214,7 +214,7 @@
           </button>
         </div>
         <button id="btn-wake-settings" type="button" class="text-btn">
-          ⚙️ 先配置主人信息、记忆或 SiliconFlow Key
+          ⚙️ 先配置主人信息、记忆或 DeepSeek / 硅基流动 Key
         </button>
       </div>
     </div>
@@ -234,8 +234,8 @@
       <div class="dialog-body scroller">
         <!-- Quick Cloud Preset Guide -->
         <div class="tip-banner">
-          <strong>极简一 Key 方案（自动兜底）：</strong>
-          只需填一个 <strong>硅基流动 SiliconFlow Key</strong>，即可同时驱动对话与 <em>CosyVoice2 情绪女声 / 声音克隆</em>；留空、额度用尽或网络异常时，会自动无缝切回<strong>浏览器兜底情绪女声</strong>与本地回应。
+          <strong>双 Key / 单 Key 都支持（自动兜底）：</strong>
+          既可以<strong>大脑用 DeepSeek 官方 Key + 语音用硅基流动 Key</strong>（推荐），也可以只填一个<strong>硅基流动 SiliconFlow Key</strong>同时驱动对话与 <em>CosyVoice2 情绪女声</em>；留空或额度用尽时自动切回浏览器兜底女声与本地回应。
         </div>
 
         <!-- 1. Character, Clock & Weather -->
@@ -386,19 +386,15 @@
           </div>
         </fieldset>
 
-        <!-- 3. SiliconFlow Unified Cloud (One Key for LLM + CosyVoice2 TTS) -->
+        <!-- 3. Cloud Brain (DeepSeek Official OR SiliconFlow) -->
         <fieldset class="setting-group">
-          <legend>3. 硅基流动 SiliconFlow（一 Key 驱动对话 + 语音）</legend>
+          <legend>3. 云端大脑（DeepSeek 官方 / 硅基流动）</legend>
           <div class="field-grid">
-            <label class="field field-full">
-              <span>SiliconFlow API Key（留空则进入免 Key 本地对话 + 浏览器兜底女声）</span>
-              <input id="cfg-llm-key" type="password" placeholder="pk-... 或 sk-...">
-            </label>
             <label class="field">
-              <span>服务节点</span>
-              <select id="cfg-siliconflow-region">
-                <option value="intl">国际版 api.siliconflow.com（海外推荐）</option>
-                <option value="cn">国内版 api.siliconflow.cn（大陆账号）</option>
+              <span>对话服务商</span>
+              <select id="cfg-llm-provider">
+                <option value="deepseek">DeepSeek 官方 (api.deepseek.com · 推荐)</option>
+                <option value="siliconflow">硅基流动 SiliconFlow（可一 Key 通吃）</option>
               </select>
             </label>
             <label class="field">
@@ -407,7 +403,11 @@
             </label>
             <label class="field field-full" id="cfg-llm-custom-model-wrap" hidden>
               <span>自定义模型名称</span>
-              <input id="cfg-llm-model" type="text" placeholder="deepseek-ai/DeepSeek-V3.2">
+              <input id="cfg-llm-model" type="text" placeholder="deepseek-chat 或 deepseek-ai/DeepSeek-V3.2">
+            </label>
+            <label class="field field-full">
+              <span>大脑 API Key（DeepSeek 填 sk-... / 硅基流动填 pk-...，留空进入本地演示）</span>
+              <input id="cfg-llm-key" type="password" placeholder="sk-... 或 pk-...">
             </label>
             <label class="field field-full">
               <span>角色人设提示词（System Prompt）</span>
@@ -418,8 +418,15 @@
 
         <!-- 4. Emotional Voice (CosyVoice2 + Browser Fallback) & Hands-Free STT -->
         <fieldset class="setting-group">
-          <legend>4. 情绪语音与免手动听写（含自动兜底）</legend>
+          <legend>4. 硅基流动情绪语音与免手动听写（含自动兜底）</legend>
           <div class="field-grid">
+            <label class="field">
+              <span>硅基流动节点（用于 CosyVoice2 语音 / 克隆 / 硅基模型）</span>
+              <select id="cfg-siliconflow-region">
+                <option value="intl">国际版 api.siliconflow.com（海外推荐）</option>
+                <option value="cn">国内版 api.siliconflow.cn（大陆账号）</option>
+              </select>
+            </label>
             <label class="field">
               <span>语音引擎</span>
               <select id="cfg-tts-provider">
@@ -427,13 +434,19 @@
                 <option value="browser">仅浏览器兜底女声（免 Key · 0 消耗）</option>
               </select>
             </label>
+            <label class="field field-full" id="cfg-audio-key-wrap">
+              <span>硅基流动语音 API Key（若上方大脑也选硅基流动，此处可留空自动复用）</span>
+              <input id="cfg-audio-key" type="password" placeholder="pk-... 或 sk-...（用于 CosyVoice2 情绪语音与声音克隆）">
+            </label>
             <label class="field" id="cfg-tts-voice-wrap">
-              <span>CosyVoice2 音色</span>
+              <span>硅基流动音色（CosyVoice2 带情绪 / Fish 更快）</span>
               <select id="cfg-tts-voice">
-                <option value="FunAudioLLM/CosyVoice2-0.5B:claire">Claire · 温柔甜美女声（默认推荐）</option>
-                <option value="FunAudioLLM/CosyVoice2-0.5B:diana">Diana · 欢快元气少女</option>
-                <option value="FunAudioLLM/CosyVoice2-0.5B:anna">Anna · 软萌治愈女声</option>
-                <option value="FunAudioLLM/CosyVoice2-0.5B:bella">Bella · 活泼明快女声</option>
+                <option value="FunAudioLLM/CosyVoice2-0.5B:claire">CosyVoice2 · Claire 温柔甜美（默认推荐）</option>
+                <option value="FunAudioLLM/CosyVoice2-0.5B:diana">CosyVoice2 · Diana 欢快元气少女</option>
+                <option value="FunAudioLLM/CosyVoice2-0.5B:anna">CosyVoice2 · Anna 软萌治愈女声</option>
+                <option value="FunAudioLLM/CosyVoice2-0.5B:bella">CosyVoice2 · Bella 活泼明快女声</option>
+                <option value="fishaudio/fish-speech-1.5:claire">Fish-Speech 1.5 · Claire（更快 · 无情绪指令）</option>
+                <option value="fishaudio/fish-speech-1.5:diana">Fish-Speech 1.5 · Diana（更快 · 元气女声）</option>
                 <option value="custom">自定义 / 克隆音色 URI</option>
               </select>
             </label>
@@ -442,12 +455,20 @@
               <input id="cfg-tts-custom-voice" type="text" placeholder="speech:... 或 FunAudioLLM/CosyVoice2-0.5B:claire">
             </label>
             <label class="field">
-              <span>语速（<output id="out-tts-speed">1.08</output>x）</span>
+              <span>语速（<output id="out-tts-speed">1.00</output>x）</span>
               <input id="cfg-tts-speed" type="range" min="0.8" max="1.4" step="0.02">
             </label>
             <label class="field">
               <span>浏览器兜底音调可爱度（<output id="out-tts-pitch">1.22</output>）</span>
               <input id="cfg-tts-pitch" type="range" min="0.9" max="1.5" step="0.02">
+            </label>
+            <label class="field checkbox-field" id="cfg-fast-filler-wrap">
+              <input id="cfg-fast-filler" type="checkbox">
+              <span><strong>极速起手应答词</strong>（本地缓存「嗯嗯，我在听呢」等短句，说完秒回不干等云端合成）</span>
+            </label>
+            <label class="field checkbox-field" id="cfg-dino-relay-wrap">
+              <input id="cfg-dino-relay" type="checkbox">
+              <span><strong>小恐龙纯语音接力助手</strong>（问时间/日期/天气/电量时由小恐龙 0 延迟播报，爱莉无缝接话，无额外画面负担）</span>
             </label>
           </div>
 
@@ -501,8 +522,8 @@
               <span>收音灵敏度阈值（<output id="out-vad-threshold">0.035</output>）</span>
               <input id="cfg-vad-threshold" type="range" min="0.012" max="0.12" step="0.002">
             </label>
-            <label class="field" id="cfg-vad-silence-wrap" hidden>
-              <span>说话停顿判定（<output id="out-vad-silence">1.1</output> 秒）</span>
+            <label class="field" id="cfg-vad-silence-wrap">
+              <span>说话停顿自动发送（<output id="out-vad-silence">1.1</output> 秒）</span>
               <input id="cfg-vad-silence" type="range" min="0.6" max="2.2" step="0.1">
             </label>
           </div>
@@ -523,6 +544,6 @@
   <script src="https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/pixi.js@6.5.10/dist/browser/pixi.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js" defer></script>
-  <script type="module" src="./js/app.js?v=20261210j"></script>
+  <script type="module" src="./js/app.js?v=20261211e"></script></script>
 </body>
 </html>

@@ -1,11 +1,14 @@
-import { getSiliconFlowBaseUrl, getSiliconFlowKey, resolveSttMode } from './config.js?v=20261210j';
+import { getSiliconFlowBaseUrl, getSiliconFlowKey, resolveSttMode } from './config.js';
 
 const TARGET_SAMPLE_RATE = 16000;
-const MAX_UTTERANCE_SEC = 11;
+const MAX_UTTERANCE_SEC = 9;
+const MAX_WEBSPEECH_UTTERANCE_MS = 8500; // Safety cap so Chrome never hangs indefinitely on ambient noise
+const FINAL_FLUSH_DELAY_MS = 320;
 const MIN_UTTERANCE_SEC = 0.42;
 const PREROLL_CHUNKS = 8;
 const STT_TIMEOUT_MS = 15000;
 const POST_TTS_COOLDOWN_MS = 480;
+const DUPLICATE_TRANSCRIPT_WINDOW_MS = 2500;
 
 function fetchWithTimeout(url, options = {}, timeoutMs = STT_TIMEOUT_MS) {
   const controller = new AbortController();
@@ -153,7 +156,14 @@ export function createHandsFreeListener({
   let recognition = null;
   let restartTimer = null;
   let interimFlushTimer = null;
+  let interimCommitTimer = null;
+  let maxUtteranceTimer = null;
   let pendingFinalText = '';
+  let latestInterimText = '';
+  let lastObservedSpeech = '';
+  let lastFinalChunk = '';
+  let lastSubmittedText = '';
+  let lastSubmittedAt = 0;
 
   function cleanupVad() {
     if (processorNode) {
@@ -209,16 +219,31 @@ export function createHandsFreeListener({
     noiseBackoffUntil = 0;
   }
 
+  function clearWebSpeechCommitTimers() {
+    if (interimFlushTimer) {
+      clearTimeout(interimFlushTimer);
+      interimFlushTimer = null;
+    }
+    if (interimCommitTimer) {
+      clearTimeout(interimCommitTimer);
+      interimCommitTimer = null;
+    }
+    if (maxUtteranceTimer) {
+      clearTimeout(maxUtteranceTimer);
+      maxUtteranceTimer = null;
+    }
+  }
+
   function cleanupWebSpeech() {
     if (restartTimer) {
       clearTimeout(restartTimer);
       restartTimer = null;
     }
-    if (interimFlushTimer) {
-      clearTimeout(interimFlushTimer);
-      interimFlushTimer = null;
-    }
+    clearWebSpeechCommitTimers();
     pendingFinalText = '';
+    latestInterimText = '';
+    lastObservedSpeech = '';
+    lastFinalChunk = '';
     if (recognition) {
       try {
         recognition.onresult = null;
@@ -455,54 +480,120 @@ export function createHandsFreeListener({
     rec.maxAlternatives = 1;
     recognition = rec;
 
+    const commitWebSpeechUtterance = async (recRef) => {
+      if (recognition !== recRef || !active || paused) return;
+
+      const combined = `${pendingFinalText} ${latestInterimText}`.replace(/\s+/g, ' ').trim();
+      clearWebSpeechCommitTimers();
+      pendingFinalText = '';
+      latestInterimText = '';
+      lastObservedSpeech = '';
+      lastFinalChunk = '';
+
+      if (typeof onLevel === 'function') onLevel(0, 0.035);
+
+      // Tear down the stuck continuous session immediately so Chrome cannot emit a delayed duplicate isFinal later
+      cleanupWebSpeech();
+
+      const filtered = applyWakeWordFilter(combined, config.wakeWords);
+      const now = Date.now();
+      const isDup =
+        Boolean(filtered) &&
+        filtered === lastSubmittedText &&
+        now - lastSubmittedAt < DUPLICATE_TRANSCRIPT_WINDOW_MS;
+
+      if (filtered && !isDup && typeof onTranscript === 'function') {
+        lastSubmittedText = filtered;
+        lastSubmittedAt = now;
+        await onTranscript(filtered);
+        // If onTranscript didn't pause/stop us (e.g. skipped because busy), smoothly resume listening
+        if (active && !paused && !recognition) {
+          restartTimer = setTimeout(() => {
+            if (active && !paused && !recognition) startWebSpeechInstance();
+          }, 260);
+        }
+      } else if (active && !paused) {
+        if (typeof onStatus === 'function') {
+          onStatus('listening', '免手动监听中（浏览器语音）· 随时说话');
+        }
+        restartTimer = setTimeout(() => {
+          if (active && !paused && !recognition) startWebSpeechInstance();
+        }, 260);
+      }
+    };
+
     rec.onstart = () => {
+      if (recognition !== rec) return;
       if (active && !paused && typeof onStatus === 'function') {
         onStatus('listening', '免手动监听中（浏览器语音）· 随时说话');
       }
     };
 
     rec.onresult = (event) => {
-      if (!active || paused) return;
+      if (recognition !== rec || !active || paused) return;
 
       let interimText = '';
       let finalAdded = '';
 
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
-        const text = res[0]?.transcript || '';
+        const text = String(res[0]?.transcript || '').trim();
+        if (!text) continue;
         if (res.isFinal) {
-          finalAdded += text;
+          // Guard against old Android Chromium duplicate isFinal bug
+          if (text !== lastFinalChunk) {
+            finalAdded = finalAdded ? `${finalAdded} ${text}` : text;
+            lastFinalChunk = text;
+          }
         } else {
-          interimText += text;
+          interimText = interimText ? `${interimText} ${text}` : text;
         }
-      }
-
-      if (interimText) {
-        if (typeof onInterim === 'function') onInterim(interimText);
-        if (typeof onLevel === 'function') onLevel(0.065, 0.035);
-        if (typeof onStatus === 'function') onStatus('capturing', '正在听你说话...');
       }
 
       if (finalAdded) {
         pendingFinalText = `${pendingFinalText} ${finalAdded}`.trim();
+      }
+      latestInterimText = interimText;
+
+      const combinedNow = `${pendingFinalText} ${latestInterimText}`.replace(/\s+/g, ' ').trim();
+      if (!combinedNow) return;
+
+      if (typeof onInterim === 'function') onInterim(combinedNow);
+      if (typeof onLevel === 'function') onLevel(0.068, 0.035);
+      if (typeof onStatus === 'function') onStatus('capturing', '正在听你说话...');
+
+      // Arm single-utterance safety cap once per utterance so ambient noise can't trap listening forever
+      if (!maxUtteranceTimer) {
+        maxUtteranceTimer = setTimeout(() => {
+          commitWebSpeechUtterance(rec);
+        }, MAX_WEBSPEECH_UTTERANCE_MS);
+      }
+
+      // Reset silence auto-commit whenever speech text updates:
+      // fixes Chrome continuous mode hanging 10-20s on short phrases like "好了吗" without emitting isFinal
+      if (combinedNow !== lastObservedSpeech) {
+        lastObservedSpeech = combinedNow;
+        if (interimCommitTimer) clearTimeout(interimCommitTimer);
+        const silenceMs = Math.max(600, Math.min(2500, Math.round((Number(config.vadSilenceSec) || 1.1) * 1000)));
+        interimCommitTimer = setTimeout(() => {
+          commitWebSpeechUtterance(rec);
+        }, silenceMs);
+      }
+
+      // Fast path when Chrome DOES finalize promptly and no trailing interim remains
+      if (finalAdded && !latestInterimText) {
         if (interimFlushTimer) clearTimeout(interimFlushTimer);
-        interimFlushTimer = setTimeout(async () => {
-          if (!active || paused) return;
-          const toSend = pendingFinalText;
-          pendingFinalText = '';
-          if (typeof onLevel === 'function') onLevel(0, 0.035);
-          const filtered = applyWakeWordFilter(toSend, config.wakeWords);
-          if (filtered && typeof onTranscript === 'function') {
-            await onTranscript(filtered);
-          } else if (active && !paused && typeof onStatus === 'function') {
-            onStatus('listening', '免手动监听中（浏览器语音）· 随时说话');
-          }
-        }, 450);
+        interimFlushTimer = setTimeout(() => {
+          commitWebSpeechUtterance(rec);
+        }, FINAL_FLUSH_DELAY_MS);
+      } else if (interimFlushTimer) {
+        clearTimeout(interimFlushTimer);
+        interimFlushTimer = null;
       }
     };
 
     rec.onerror = (event) => {
-      if (!active || paused) return;
+      if (recognition !== rec || !active || paused) return;
       if (event.error === 'no-speech' || event.error === 'aborted') return;
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
         active = false;
@@ -517,10 +608,18 @@ export function createHandsFreeListener({
     };
 
     rec.onend = () => {
+      if (recognition !== rec) return;
+      // If Chrome ended the session while we still hold uncommitted interim/final speech, flush it immediately!
+      if (active && !paused && (pendingFinalText || latestInterimText)) {
+        commitWebSpeechUtterance(rec);
+        return;
+      }
       if (typeof onLevel === 'function') onLevel(0, 0.035);
       if (active && !paused) {
         restartTimer = setTimeout(() => {
-          startWebSpeechInstance();
+          if (recognition === rec && active && !paused) {
+            startWebSpeechInstance();
+          }
         }, 380);
       }
     };
@@ -596,10 +695,40 @@ export function createHandsFreeListener({
     }
   }
 
+  async function probeMicrophonePermission() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return {
+        ok: false,
+        reason: '当前环境不支持麦克风访问（请确认使用 HTTPS 或 localhost）',
+      };
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      for (const track of stream.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          // Ignore
+        }
+      }
+      return { ok: true, reason: '' };
+    } catch (err) {
+      const name = err?.name || '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        return { ok: false, reason: '麦克风权限被拒绝，请在浏览器地址栏允许麦克风访问' };
+      }
+      if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        return { ok: false, reason: '未检测到可用麦克风设备' };
+      }
+      return { ok: false, reason: err?.message || '无法打开麦克风' };
+    }
+  }
+
   return {
     start,
     stop,
     setPaused,
+    probeMicrophonePermission,
     isActive: () => active,
     isPaused: () => paused,
     getMode: () => mode,

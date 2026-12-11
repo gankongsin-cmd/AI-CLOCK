@@ -1,26 +1,27 @@
 import {
   DEFAULT_CONFIG,
   MAX_FIXED_MEMORIES,
-  SILICONFLOW_MODELS,
   getDefaultLlmModel,
+  getLlmModelsForProvider,
   loadConfig,
   resolveSttMode,
   sanitizeFixedMemories,
   saveConfig,
-} from './config.js?v=20261210j';
+} from './config.js';
 import {
   createClockController,
   formatChineseClockPhrase,
   isBirthdayToday,
   isWithinNightWindow,
-} from './clock.js?v=20261210j';
-import { createLive2DStage } from './live2d.js?v=20261210j';
-import { createAudioEngine, uploadSiliconFlowVoice } from './audio.js?v=20261210j';
-import { formatBytesCompact } from './tts-cache.js?v=20261210j';
-import { createHandsFreeListener } from './listener.js?v=20261210j';
-import { createBrainController } from './brain.js?v=20261210j';
-import { createWeatherController, geocodeCity } from './weather.js?v=20261210j';
-import { getPersonalityPreset } from './personalities.js?v=20261210j';
+} from './clock.js';
+import { createLive2DStage } from './live2d.js';
+import { createAudioEngine, uploadSiliconFlowVoice } from './audio.js';
+import { formatBytesCompact } from './tts-cache.js';
+import { createHandsFreeListener } from './listener.js';
+import { createBrainController } from './brain.js';
+import { createWeatherController, geocodeCity } from './weather.js';
+import { getPersonalityPreset } from './personalities.js';
+import { detectDinoRelayTask, getAllPersonalityDinoCallouts } from './dino.js';
 
 const TOP_BAR_IDLE_MS = 10000;
 
@@ -345,13 +346,145 @@ async function handleUserUtterance(userText) {
   setVisualState('thinking', `${config.name || '爱莉'} 正在思考...`);
 
   let rememberedNotice = '';
+  let emotionApplied = false;
+  const preset = getPersonalityPreset(config.personalityPreset);
+  const weatherSnapshot = weather.getSnapshot();
+  const weatherSummary = weather.getPromptSummary();
+
+  // Check if this is a fast fixed-fact query (time / date / weather / battery) for Little Dinosaur relay
+  const dinoTask = config.dinoRelayEnabled
+    ? await detectDinoRelayTask(clean, config, { weatherSnapshot })
+    : null;
+
+  if (dinoTask) {
+    let followUpEmotion = 'happy';
+    let calloutWarmTarget = null;
+    const followUpPipeline = audio.createSpeechPipeline(config, {
+      startPaused: true, // Synthesize DeepSeek + CosyVoice2 silently in parallel while Dino speaks!
+      onMouth: (level) => stage.setMouthOpen(level),
+      onFirstPlay: () => {
+        setVisualState('speaking', `${config.name || '爱莉'} 正在接话...`);
+      },
+      onFallbackNotice: (notice) => showModeAlert(notice, 6000),
+    });
+
+    try {
+      // 1) Fire DeepSeek streaming + CosyVoice2 follow-up synthesis IMMEDIATELY at t=0 in background
+      const llmPromise = brain.askStream(clean, config, {
+        weatherSummary,
+        weatherSnapshot,
+        dinoContext: { kind: dinoTask.kind, factText: dinoTask.dinoSpeech },
+        onEmotion: (em) => {
+          followUpEmotion = em || 'happy';
+        },
+        onSentence: (sentence, em) => {
+          followUpPipeline.enqueue(sentence, em);
+        },
+        onFallbackNotice: (notice) => showModeAlert(notice, 6500),
+      });
+
+      // 2) Foreground Phase A: Angel calls out to Little Dinosaur (0ms if cached in IndexedDB)
+      stage.setEmotion(dinoTask.calloutEmotion, 5000);
+      stage.triggerMotion(['TapBody', 'Tap', 'Flick']);
+      setVisualState('speaking', `${config.name || '爱莉'} 正在喊小恐龙...`);
+      const calloutRes = await audio.speakCalloutInstant(dinoTask.calloutText, config, {
+        emotion: dinoTask.calloutEmotion,
+        onMouth: (level) => stage.setMouthOpen(level),
+      });
+      if (calloutRes?.needsWarmCache) {
+        calloutWarmTarget = { emotion: dinoTask.calloutEmotion, text: dinoTask.calloutText };
+      }
+
+      // 3) Foreground Phase B: Little Dinosaur reports accurately with 0ms local pet voice
+      stage.setMouthOpen(0);
+      stage.setEmotion('happy', 6500, dinoTask.badge);
+      setVisualState('speaking', `${dinoTask.badge}...`);
+      await audio.speakDinoLocal(dinoTask.dinoSpeech);
+
+      // Brief natural handoff breath before Angel's pre-synthesized voice jumps in
+      await new Promise((r) => setTimeout(r, 120));
+
+      // 4) Foreground Phase C: Release Angel's pre-synthesized CosyVoice2 follow-up with 0ms gap!
+      stage.setEmotion(followUpEmotion, 8000);
+      setVisualState('speaking', `${config.name || '爱莉'} 正在接话...`);
+      followUpPipeline.releasePlayback();
+
+      const { emotion, newMemories } = await llmPromise;
+      if (emotion && emotion !== followUpEmotion) {
+        stage.setEmotion(emotion, 8000);
+      }
+
+      if (config.autoRemember && Array.isArray(newMemories) && newMemories.length > 0) {
+        const merged = sanitizeFixedMemories([...config.fixedMemories, ...newMemories]);
+        if (merged.length > config.fixedMemories.length) {
+          config = saveConfig({ ...config, fixedMemories: merged });
+          rememberedNotice = `已记入固定记忆：${newMemories[0]}`;
+        }
+      }
+
+      await followUpPipeline.finish();
+    } catch (err) {
+      followUpPipeline.abort();
+      console.error('[App] Dino relay error:', err);
+      stage.setEmotion('sad', 5000);
+      const errMsg = `对话异常：${err.message || err}`;
+      showModeAlert(errMsg, 6500);
+      flashStatusMessage(errMsg, 5000);
+    } finally {
+      busy = false;
+      stage.setMouthOpen(0);
+      if (listener.isActive()) {
+        listener.setPaused(false);
+        setVisualState('listening', '免手动监听中 · 随时对我说话');
+      } else {
+        setVisualState('sleep', '待机中 · 点击「开麦」启动免手动监听');
+      }
+      if (rememberedNotice) {
+        flashStatusMessage(`🧠 ${rememberedNotice}`, 4500);
+      }
+      // Cache this exact Angel callout (or 1 remaining callout) silently in background for <15ms next time
+      const warmQueue = calloutWarmTarget
+        ? [calloutWarmTarget, ...getAllPersonalityDinoCallouts(config)]
+        : getAllPersonalityDinoCallouts(config);
+      audio.warmOneFillerClip(warmQueue, config);
+    }
+    return;
+  }
+
+  const pipeline = audio.createSpeechPipeline(config, {
+    onMouth: (level) => stage.setMouthOpen(level),
+    onFirstPlay: () => {
+      setVisualState('speaking', `${config.name || '爱莉'} 正在回应...`);
+    },
+    onFallbackNotice: (notice) => showModeAlert(notice, 6000),
+  });
+
+  // Zero-latency cached backchannel plays in <15ms if already in IndexedDB
+  if (config.fastFillerEnabled && !audio.isMuted()) {
+    pipeline.tryEnqueueCachedFiller(preset.fillers);
+  }
 
   try {
-    const { emotion, text, newMemories } = await brain.ask(clean, config, {
-      weatherSummary: weather.getPromptSummary(),
-      weatherSnapshot: weather.getSnapshot(),
+    const { emotion, newMemories } = await brain.askStream(clean, config, {
+      weatherSummary,
+      weatherSnapshot,
+      onEmotion: (em) => {
+        if (emotionApplied) return;
+        emotionApplied = true;
+        stage.setEmotion(em, 8000);
+        if (em === 'happy' || em === 'surprised' || em === 'shy') {
+          stage.triggerMotion(['TapBody', 'Tap', 'Flick']);
+        }
+      },
+      onSentence: (sentence, em) => {
+        pipeline.enqueue(sentence, em);
+      },
       onFallbackNotice: (notice) => showModeAlert(notice, 6500),
     });
+
+    if (!emotionApplied) {
+      stage.setEmotion(emotion, 8000);
+    }
 
     if (config.autoRemember && Array.isArray(newMemories) && newMemories.length > 0) {
       const merged = sanitizeFixedMemories([...config.fixedMemories, ...newMemories]);
@@ -361,18 +494,9 @@ async function handleUserUtterance(userText) {
       }
     }
 
-    stage.setEmotion(emotion, 8000);
-    if (emotion === 'happy' || emotion === 'surprised' || emotion === 'shy') {
-      stage.triggerMotion(['TapBody', 'Tap', 'Flick']);
-    }
-
-    setVisualState('speaking', `${config.name || '爱莉'} 正在回应...`);
-    await audio.speak(text, config, {
-      emotion,
-      onMouth: (level) => stage.setMouthOpen(level),
-      onFallbackNotice: (notice) => showModeAlert(notice, 6000),
-    });
+    await pipeline.finish();
   } catch (err) {
+    pipeline.abort();
     console.error('[App] Reply error:', err);
     stage.setEmotion('sad', 5000);
     const errMsg = `对话异常：${err.message || err}`;
@@ -389,6 +513,10 @@ async function handleUserUtterance(userText) {
     }
     if (rememberedNotice) {
       flashStatusMessage(`🧠 ${rememberedNotice}`, 4500);
+    }
+    // Lazily cache 1 tiny filler or dino callout clip in background
+    if (config.fastFillerEnabled) {
+      audio.warmOneFillerClip(preset.fillers, config);
     }
   }
 }
@@ -441,12 +569,23 @@ document.addEventListener('pointerdown', (event) => {
 btnStartHandsfree.addEventListener('click', async () => {
   wakeOverlay.hidden = true;
   scheduleTopBarHide();
-  // Request microphone permission immediately while user gesture is still active
-  const micReady = await enableHandsFree();
-  if (micReady) {
-    listener.setPaused(true);
+  await audio.unlock();
+  await requestScreenWakeLock();
+
+  // Probe real microphone permission during the click gesture before speaking,
+  // avoiding premature rec.abort() on Chrome's first-time WebSpeech prompt.
+  const perm = await listener.probeMicrophonePermission();
+  if (!perm.ok && perm.reason) {
+    showModeAlert(perm.reason, 6500);
+    setVisualState('sleep', perm.reason);
+    revealTopBar();
   }
-  await speakDirect(buildWakeGreeting(micReady), 'happy', '', null, { cacheable: true });
+
+  await speakDirect(buildWakeGreeting(perm.ok), 'happy', '', null, { cacheable: true });
+
+  if (perm.ok) {
+    await enableHandsFree();
+  }
 });
 
 btnStartSilent.addEventListener('click', async () => {
@@ -538,15 +677,19 @@ const fieldIds = {
   persistContext: 'cfg-persist-context',
   autoSummarize: 'cfg-auto-summarize',
   siliconflowRegion: 'cfg-siliconflow-region',
+  llmProvider: 'cfg-llm-provider',
   llmModelPreset: 'cfg-llm-model-preset',
   llmModel: 'cfg-llm-model',
   llmKey: 'cfg-llm-key',
   persona: 'cfg-persona',
+  audioKey: 'cfg-audio-key',
   ttsProvider: 'cfg-tts-provider',
   ttsVoice: 'cfg-tts-voice',
   ttsCustomVoice: 'cfg-tts-custom-voice',
   ttsSpeed: 'cfg-tts-speed',
   ttsPitch: 'cfg-tts-pitch',
+  fastFillerEnabled: 'cfg-fast-filler',
+  dinoRelayEnabled: 'cfg-dino-relay',
   sttProvider: 'cfg-stt-provider',
   wakeWords: 'cfg-wake-words',
   vadThreshold: 'cfg-vad-threshold',
@@ -555,9 +698,9 @@ const fieldIds = {
 
 const el = (id) => document.getElementById(id);
 
-function populateLlmModelSelect(region, selectedModel) {
+function populateLlmModelSelect(llmProvider, region, selectedModel) {
   const selectEl = el(fieldIds.llmModelPreset);
-  const models = SILICONFLOW_MODELS[region === 'cn' ? 'cn' : 'intl'] || SILICONFLOW_MODELS.intl;
+  const models = getLlmModelsForProvider(llmProvider, region);
   selectEl.textContent = '';
   for (const item of models) {
     const opt = document.createElement('option');
@@ -570,7 +713,7 @@ function populateLlmModelSelect(region, selectedModel) {
   customOpt.textContent = '自定义模型名称...';
   selectEl.appendChild(customOpt);
 
-  const normalized = String(selectedModel || '').trim() || getDefaultLlmModel(region);
+  const normalized = String(selectedModel || '').trim() || getDefaultLlmModel(llmProvider, region);
   const matched = models.some((m) => m.id === normalized);
   selectEl.value = matched ? normalized : 'custom';
   el(fieldIds.llmModel).value = normalized;
@@ -657,15 +800,18 @@ function syncConditionalSettingsFields() {
 
   const ttsProvider = el(fieldIds.ttsProvider).value;
   const isBrowserTts = ttsProvider === 'browser';
+  el('cfg-audio-key-wrap').hidden = isBrowserTts && el(fieldIds.sttProvider).value !== 'siliconflow';
   el('cfg-tts-voice-wrap').hidden = isBrowserTts;
   el('cfg-tts-custom-voice-wrap').hidden = isBrowserTts || el(fieldIds.ttsVoice).value !== 'custom';
   el('cfg-clone-wrap').hidden = isBrowserTts;
+  el('cfg-fast-filler-wrap').hidden = isBrowserTts;
 
   const sttProvider = el(fieldIds.sttProvider).value;
   const region = el(fieldIds.siliconflowRegion).value;
-  const showVadControls = sttProvider === 'siliconflow' && region === 'cn';
-  el('cfg-vad-threshold-wrap').hidden = !showVadControls;
-  el('cfg-vad-silence-wrap').hidden = !showVadControls;
+  const showVadThreshold = sttProvider === 'siliconflow' && region === 'cn';
+  el('cfg-vad-threshold-wrap').hidden = !showVadThreshold;
+  // Silence commit slider applies to BOTH WebSpeech (auto-finalize) and Cloud VAD!
+  el('cfg-vad-silence-wrap').hidden = false;
   el('stt-region-hint').hidden = !(sttProvider === 'siliconflow' && region !== 'cn');
 
   el('out-context-turns').textContent = String(el('cfg-context-turns').value);
@@ -703,10 +849,12 @@ function populateSettingsForm(cfg) {
   newMemoryInput.value = '';
   renderFixedMemoryList();
 
+  el(fieldIds.llmProvider).value = cfg.llmProvider;
   el(fieldIds.siliconflowRegion).value = cfg.siliconflowRegion;
-  populateLlmModelSelect(cfg.siliconflowRegion, cfg.llmModel);
+  populateLlmModelSelect(cfg.llmProvider, cfg.siliconflowRegion, cfg.llmModel);
   el(fieldIds.llmKey).value = cfg.llmKey;
   el(fieldIds.persona).value = cfg.persona;
+  el(fieldIds.audioKey).value = cfg.audioKey || '';
   if (cloneStatusHint) cloneStatusHint.textContent = '';
 
   el(fieldIds.ttsProvider).value = cfg.ttsProvider;
@@ -724,6 +872,8 @@ function populateSettingsForm(cfg) {
   }
   el(fieldIds.ttsSpeed).value = cfg.ttsSpeed;
   el(fieldIds.ttsPitch).value = cfg.ttsPitch;
+  el(fieldIds.fastFillerEnabled).checked = cfg.fastFillerEnabled !== false;
+  el(fieldIds.dinoRelayEnabled).checked = cfg.dinoRelayEnabled !== false;
 
   el(fieldIds.sttProvider).value = cfg.sttProvider;
   el(fieldIds.wakeWords).value = cfg.wakeWords;
@@ -742,11 +892,12 @@ function readSettingsForm() {
     ? sanitizeFixedMemories([...draftFixedMemories, pendingMem])
     : sanitizeFixedMemories(draftFixedMemories);
 
+  const llmProvider = el(fieldIds.llmProvider).value;
   const siliconflowRegion = el(fieldIds.siliconflowRegion).value;
   const modelPreset = el(fieldIds.llmModelPreset).value;
   const llmModel =
     modelPreset === 'custom'
-      ? el(fieldIds.llmModel).value.trim() || getDefaultLlmModel(siliconflowRegion)
+      ? el(fieldIds.llmModel).value.trim() || getDefaultLlmModel(llmProvider, siliconflowRegion)
       : modelPreset;
 
   return {
@@ -762,8 +913,9 @@ function readSettingsForm() {
     nightDimEnd: Number(el(fieldIds.nightDimEnd).value),
     weatherEnabled: el(fieldIds.weatherEnabled).checked,
     weatherCity: el(fieldIds.weatherCity).value.trim() || DEFAULT_CONFIG.weatherCity,
-    weatherLat: Number(el(fieldIds.weatherLat).value),
-    weatherLon: Number(el(fieldIds.weatherLon).value),
+    // Keep raw trimmed strings so empty fields fall back to default coordinates instead of Number('') === 0
+    weatherLat: el(fieldIds.weatherLat).value.trim(),
+    weatherLon: el(fieldIds.weatherLon).value.trim(),
     masterName: el(fieldIds.masterName).value.trim() || DEFAULT_CONFIG.masterName,
     masterBirthday: el(fieldIds.masterBirthday).value.trim(),
     masterBio: el(fieldIds.masterBio).value.trim(),
@@ -772,15 +924,19 @@ function readSettingsForm() {
     contextTurns: Number(el(fieldIds.contextTurns).value) || DEFAULT_CONFIG.contextTurns,
     persistContext: el(fieldIds.persistContext).checked,
     autoSummarize: el(fieldIds.autoSummarize).checked,
+    llmProvider,
     siliconflowRegion,
     llmModel,
     llmKey: el(fieldIds.llmKey).value.trim(),
     persona: el(fieldIds.persona).value.trim() || DEFAULT_CONFIG.persona,
+    audioKey: el(fieldIds.audioKey).value.trim(),
     ttsProvider: el(fieldIds.ttsProvider).value,
     ttsVoice: el(fieldIds.ttsVoice).value,
     ttsCustomVoice: el(fieldIds.ttsCustomVoice).value.trim(),
-    ttsSpeed: Number(el(fieldIds.ttsSpeed).value) || 1.08,
+    ttsSpeed: Number(el(fieldIds.ttsSpeed).value) || 1.0,
     ttsPitch: Number(el(fieldIds.ttsPitch).value) || 1.22,
+    fastFillerEnabled: el(fieldIds.fastFillerEnabled).checked,
+    dinoRelayEnabled: el(fieldIds.dinoRelayEnabled).checked,
     sttProvider: el(fieldIds.sttProvider).value,
     wakeWords: el(fieldIds.wakeWords).value.trim(),
     vadThreshold: Number(el(fieldIds.vadThreshold).value) || 0.035,
@@ -815,11 +971,21 @@ el('cfg-personality-preset').addEventListener('change', () => {
   el('cfg-persona').value = preset.persona;
 });
 
+el('cfg-llm-provider').addEventListener('change', () => {
+  const provider = el(fieldIds.llmProvider).value;
+  const region = el(fieldIds.siliconflowRegion).value;
+  populateLlmModelSelect(provider, region, getDefaultLlmModel(provider, region));
+  syncConditionalSettingsFields();
+});
+
 el('cfg-siliconflow-region').addEventListener('change', () => {
-  const region = el('cfg-siliconflow-region').value;
-  const isCustom = el(fieldIds.llmModelPreset).value === 'custom';
-  const targetModel = isCustom ? el(fieldIds.llmModel).value.trim() : getDefaultLlmModel(region);
-  populateLlmModelSelect(region, targetModel);
+  const provider = el(fieldIds.llmProvider).value;
+  const region = el(fieldIds.siliconflowRegion).value;
+  if (provider === 'siliconflow') {
+    const isCustom = el(fieldIds.llmModelPreset).value === 'custom';
+    const targetModel = isCustom ? el(fieldIds.llmModel).value.trim() : getDefaultLlmModel(provider, region);
+    populateLlmModelSelect(provider, region, targetModel);
+  }
   syncConditionalSettingsFields();
 });
 
@@ -964,9 +1130,20 @@ settingsDialog.addEventListener('close', async () => {
   const prevCustomUrl = config.customModelUrl;
   const prevLowPower = config.lowPower;
   const prevSttMode = resolveSttMode(config);
+  const prevCity = config.weatherCity;
+  const prevLat = config.weatherLat;
+  const prevLon = config.weatherLon;
   const wasListening = listener.isActive();
 
   config = saveConfig(readSettingsForm());
+
+  // If user renamed weather city without clicking "定位城市", auto-geocode so label & forecast stay in sync
+  const cityRenamedWithoutCoordChange =
+    config.weatherEnabled &&
+    config.weatherCity !== prevCity &&
+    Math.abs(config.weatherLat - prevLat) < 0.0001 &&
+    Math.abs(config.weatherLon - prevLon) < 0.0001;
+
   audio.resetCloudCooldown();
   brain.resetCloudCooldown();
   applyAppearance(config);
@@ -974,6 +1151,22 @@ settingsDialog.addEventListener('close', async () => {
   listener.updateConfig(config);
   brain.setSummary(el('cfg-context-summary').value, config);
   brain.syncPersistence(config);
+
+  if (cityRenamedWithoutCoordChange) {
+    geocodeCity(config.weatherCity)
+      .then((loc) => {
+        config = saveConfig({
+          ...config,
+          weatherCity: loc.city || config.weatherCity,
+          weatherLat: Number(loc.lat.toFixed(4)),
+          weatherLon: Number(loc.lon.toFixed(4)),
+        });
+        weather.updateConfig(config);
+      })
+      .catch(() => {
+        showModeAlert(`未能自动定位「${config.weatherCity}」，请在设置中点击定位城市`, 5500);
+      });
+  }
 
   const thPct = Math.min(92, Math.max(8, Math.round(((Number(config.vadThreshold) || 0.035) / 0.14) * 100)));
   lastThresholdPct = thPct;

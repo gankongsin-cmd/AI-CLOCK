@@ -1,4 +1,4 @@
-import { getPersonalityPreset } from './personalities.js?v=20261210j';
+import { getPersonalityPreset } from './personalities.js';
 
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
@@ -34,9 +34,19 @@ export function getTodayMonthDay() {
 export function isBirthdayToday(birthdayStr) {
   const raw = String(birthdayStr || '').trim();
   if (!raw) return false;
-  const match = raw.match(/(\d{1,2})[-/.月](\d{1,2})/);
+  // Match full YYYY-MM-DD / YYYY/M/D / YYYY年M月D日 first so "1990-05-20" never parses as "90-05"
+  const fullMatch = raw.match(/(?:^|[^\d])\d{4}[-/.年](\d{1,2})[-/.月](\d{1,2})(?:日)?(?:$|[^\d])/);
+  const shortMatch = fullMatch
+    ? null
+    : raw.match(/(?:^|[^\d])(\d{1,2})[-/.月](\d{1,2})(?:日)?(?:$|[^\d])/);
+  const match = fullMatch || shortMatch;
   if (!match) return false;
-  const mmdd = `${pad2(Number(match[1]))}-${pad2(Number(match[2]))}`;
+  const month = Number(match[1]);
+  const day = Number(match[2]);
+  if (!Number.isInteger(month) || !Number.isInteger(day) || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const mmdd = `${pad2(month)}-${pad2(day)}`;
   return mmdd === getTodayMonthDay();
 }
 

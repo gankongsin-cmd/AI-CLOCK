@@ -1,4 +1,4 @@
-import { MODEL_PRESETS } from './config.js?v=20261210j';
+import { MODEL_PRESETS } from './config.js';
 
 const EMOTION_META = {
   normal: { label: '🌸 待机中', smile: 0.25, cheek: 0.15, brow: 0, tiltZ: 0, mouthForm: 0.25 },
@@ -438,7 +438,7 @@ export function createLive2DStage({ onTap } = {}) {
     }
 
     const preset = MODEL_PRESETS[modelPreset] || MODEL_PRESETS.angel;
-    const rawUrl =
+    let rawUrl =
       modelPreset === 'custom'
         ? (customModelUrl || '').trim()
         : isLowPower && preset.lowPowerUrl
@@ -449,8 +449,6 @@ export function createLive2DStage({ onTap } = {}) {
       showSvgFallback('🌸 极简萌妹模式');
       return;
     }
-
-    const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : encodeURI(rawUrl);
 
     showLive2DCanvas();
     loadingEl.hidden = false;
@@ -469,6 +467,21 @@ export function createLive2DStage({ onTap } = {}) {
       showSvgFallback('🌸 备用萌妹（设备无 WebGL）');
       return;
     }
+
+    // Protect old tablet GPUs: fall back to 2048 texture when MAX_TEXTURE_SIZE < 4096
+    if (modelPreset !== 'custom' && preset.lowPowerUrl && rawUrl !== preset.lowPowerUrl) {
+      try {
+        const gl = pixiApp?.renderer?.gl;
+        const maxTex = gl ? gl.getParameter(gl.MAX_TEXTURE_SIZE) : 0;
+        if (maxTex > 0 && maxTex < 4096) {
+          rawUrl = preset.lowPowerUrl;
+        }
+      } catch {
+        // Keep chosen url if WebGL query fails
+      }
+    }
+
+    const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : encodeURI(rawUrl);
 
     destroyModel();
 

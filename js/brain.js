@@ -1,13 +1,13 @@
 import {
   clearMemoryState,
   getDefaultLlmModel,
-  getSiliconFlowBaseUrl,
-  getSiliconFlowKey,
+  getLlmApiKey,
+  getLlmEndpoint,
   hasCloudLlm,
   loadMemoryState,
   saveMemoryState,
-} from './config.js?v=20261210j';
-import { formatChineseClockPhrase, getChineseNowSummary, isBirthdayToday } from './clock.js?v=20261210j';
+} from './config.js';
+import { formatChineseClockPhrase, getChineseNowSummary, isBirthdayToday } from './clock.js';
 
 const LLM_TIMEOUT_MS = 18000;
 const CLOUD_QUOTA_COOLDOWN_MS = 10 * 60 * 1000; // 10 min circuit breaker on 402/401/403
@@ -84,7 +84,7 @@ function formatTimeGapHint(lastTs) {
   return `距离上次聊天已经过去了约 ${diffDays} 天。`;
 }
 
-function buildSystemPrompt(cfg, memoryState, weatherSummary = '') {
+function buildSystemPrompt(cfg, memoryState, weatherSummary = '', dinoContext = null) {
   const name = cfg.name || '爱莉';
   const master = cfg.masterName || '主人';
   const parts = [];
@@ -97,6 +97,11 @@ function buildSystemPrompt(cfg, memoryState, weatherSummary = '') {
   parts.push(`当前真实时间：${getChineseNowSummary(cfg.timeFormat)}。`);
   if (weatherSummary) {
     parts.push(`【当地实时天气】\n${weatherSummary}`);
+  }
+  if (dinoContext && dinoContext.factText) {
+    parts.push(
+      `【双人接力场景】你刚刚点名让桌面宠物「小恐龙」替你回答了${master}的问题，小恐龙已经向${master}准确播报了：「${dinoContext.factText}」。请绝对不要机械重复这些数字，直接顺着小恐龙的话自然接一句（比如夸夸小恐龙、提醒带伞/喝水/休息或按你的性格撒娇互动，控制在 14~28 字以内，最开头带一个情绪标签）。`
+    );
   }
 
   const gapHint = formatTimeGapHint(memoryState.updatedAt);
@@ -129,7 +134,7 @@ function buildSystemPrompt(cfg, memoryState, weatherSummary = '') {
   }
 
   const formatRules = [
-    '请务必用口语化中文回复，简洁可爱，适合语音播报，并在最开头附带一个情绪标签如 [happy]。',
+    '回复规范：用自然简短的口语化中文（1~2 句、35 字以内，第一句简短方便快速语音播报），绝不使用 Markdown 符号、星号或表情符号；最开头必须带且仅带一个情绪标签：[happy]、[shy]、[surprised]、[thinking]、[sleepy]、[sad]、[jealous] 或 [normal]。',
   ];
   if (cfg.autoRemember) {
     formatRules.push(
@@ -141,11 +146,31 @@ function buildSystemPrompt(cfg, memoryState, weatherSummary = '') {
   return parts.filter(Boolean).join('\n\n');
 }
 
-function buildDemoReply(userText, cfg, weatherSnapshot = null) {
+function buildDemoReply(userText, cfg, weatherSnapshot = null, dinoContext = null) {
   const name = cfg.name || '爱莉';
   const master = cfg.masterName || '主人';
   const now = new Date();
   const t = userText.trim();
+
+  if (dinoContext && dinoContext.kind) {
+    if (dinoContext.kind === 'weather') {
+      const needUmbrella =
+        weatherSnapshot &&
+        (weatherSnapshot.isRain || (Number.isFinite(weatherSnapshot.next3hRainProb) && weatherSnapshot.next3hRainProb >= 40));
+      return needUmbrella
+        ? `[happy] 小恐龙查得真快呀！待会儿可能下雨，${master}出门记得带伞哦！`
+        : `[happy] 小恐龙报完天气啦，${master}今天记得多喝水、照顾好自己哦！`;
+    }
+    if (dinoContext.kind === 'time') {
+      return `[happy] 小恐龙报时真准呢，${master}忙归忙也要记得休息一下呀！`;
+    }
+    if (dinoContext.kind === 'date') {
+      return `[happy] 嘿嘿，小恐龙记得可清楚啦，今天也一起元气满满地度过吧！`;
+    }
+    if (dinoContext.kind === 'battery') {
+      return `[shy] 小恐龙帮我们盯着电量呢，快没电的话记得帮我插上电源线呀！`;
+    }
+  }
 
   const remMatch = t.match(/^(?:帮我|请你|请)?记住[：:，,\s]*(.+)$/);
   if (remMatch && remMatch[1] && cfg.autoRemember) {
@@ -162,12 +187,15 @@ function buildDemoReply(userText, cfg, weatherSnapshot = null) {
       return `[happy] 明天${s.city}预计${s.tomorrowText}，气温${s.tomorrowMin}到${s.tomorrowMax}度${rainPart}，${master}提前安排好出行呀！`;
     }
     const feels = Number.isFinite(s.feelsLike) ? `，体感${s.feelsLike}度` : '';
-    const rainTip =
-      s.isRain || (Number.isFinite(s.next3hRainProb) && s.next3hRainProb >= 40)
-        ? `，未来三小时降雨概率百分之${s.next3hRainProb ?? 70}，出门记得带伞哦`
-        : Number.isFinite(s.next3hRainProb)
-          ? `，未来三小时降雨概率百分之${s.next3hRainProb}`
-          : '';
+    let rainTip = '';
+    if (Number.isFinite(s.next3hRainProb)) {
+      rainTip =
+        s.isRain || s.next3hRainProb >= 40
+          ? `，未来三小时降雨概率百分之${s.next3hRainProb}，出门记得带伞哦`
+          : `，未来三小时降雨概率百分之${s.next3hRainProb}`;
+    } else if (s.isRain) {
+      rainTip = '，出门记得带伞哦';
+    }
     return `[happy] 现在${s.city}是${s.text}，${s.temp}度${feels}${rainTip}！`;
   }
 
@@ -199,21 +227,23 @@ function buildDemoReply(userText, cfg, weatherSnapshot = null) {
     return `[sad] 摸摸头呀${master}，累了就伸个懒腰喝口温水，${name} 一直在这里听你说话呢。`;
   }
   if (/你是谁|名字|介绍/.test(t)) {
-    return `[happy] 我是住在你桌面上的 ${name} 呀！填上硅基流动密钥之后我就能变得超级聪明啦！`;
+    return `[happy] 我是住在你桌面上的 ${name} 呀！填上 DeepSeek 或硅基流动密钥之后我就能变得超级聪明啦！`;
   }
 
   const samples = [
-    `[happy] 收到啦${master}！现在是本地演示模式，去设置里填上硅基流动密钥，我就能真正陪你畅聊啦！`,
-    `[shy] 嘿嘿，我听到${master}说“${t.slice(0, 14)}”啦~ 接上硅基流动后我就能记住更多我们聊过的话题哦！`,
+    `[happy] 收到啦${master}！现在是本地演示模式，去设置里填上 DeepSeek 或硅基流动密钥，我就能真正陪你畅聊啦！`,
+    `[shy] 嘿嘿，我听到${master}说“${t.slice(0, 14)}”啦~ 接上云端大脑后我就能记住更多我们聊过的话题哦！`,
     `[surprised] 哇，${master}主动跟我说话了！现在的语音和口型同步效果还满意吗？`,
   ];
   return samples[Math.floor(Math.random() * samples.length)];
 }
 
-async function callSiliconFlowLlm(messages, cfg, { temperature = 0.85, maxTokens = 180 } = {}) {
-  const apiKey = getSiliconFlowKey(cfg);
-  const endpoint = `${getSiliconFlowBaseUrl(cfg)}/v1/chat/completions`;
-  const model = (cfg.llmModel || '').trim() || getDefaultLlmModel(cfg.siliconflowRegion);
+async function callCloudLlm(messages, cfg, { temperature = 0.85, maxTokens = 160 } = {}) {
+  const apiKey = getLlmApiKey(cfg);
+  const endpoint = getLlmEndpoint(cfg);
+  const model =
+    (cfg.llmModel || '').trim() || getDefaultLlmModel(cfg.llmProvider, cfg.siliconflowRegion);
+  const providerLabel = cfg.llmProvider === 'siliconflow' ? '硅基流动' : 'DeepSeek';
 
   const res = await fetchWithTimeout(endpoint, {
     method: 'POST',
@@ -232,10 +262,138 @@ async function callSiliconFlowLlm(messages, cfg, { temperature = 0.85, maxTokens
 
   if (!res.ok) {
     const errBody = await res.text().catch(() => '');
-    throw createHttpError(`硅基流动对话失败 (${res.status}) ${errBody.slice(0, 80)}`, res.status);
+    throw createHttpError(`${providerLabel} 对话失败 (${res.status}) ${errBody.slice(0, 80)}`, res.status);
   }
   const data = await res.json();
   return data.choices?.[0]?.message?.content || '';
+}
+
+async function callCloudLlmStream(messages, cfg, { temperature = 0.85, maxTokens = 160, onDelta } = {}) {
+  const apiKey = getLlmApiKey(cfg);
+  const endpoint = getLlmEndpoint(cfg);
+  const model =
+    (cfg.llmModel || '').trim() || getDefaultLlmModel(cfg.llmProvider, cfg.siliconflowRegion);
+  const providerLabel = cfg.llmProvider === 'siliconflow' ? '硅基流动' : 'DeepSeek';
+
+  const controller = new AbortController();
+  let timeoutId = setTimeout(() => controller.abort(), LLM_TIMEOUT_MS);
+  const resetTimeout = () => {
+    clearTimeout(timeoutId);
+    timeoutId = setTimeout(() => controller.abort(), LLM_TIMEOUT_MS);
+  };
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        temperature,
+        max_tokens: maxTokens,
+        stream: true,
+      }),
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      throw createHttpError(`${providerLabel} 对话失败 (${res.status}) ${errBody.slice(0, 80)}`, res.status);
+    }
+
+    // Fallback gracefully if stream body isn't supported in an ancient webview
+    if (!res.body || typeof res.body.getReader !== 'function') {
+      const data = await res.json();
+      const full = data.choices?.[0]?.message?.content || '';
+      if (full && typeof onDelta === 'function') onDelta(full);
+      return full;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let sseBuffer = '';
+    let fullText = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      resetTimeout();
+      if (done) break;
+
+      sseBuffer += decoder.decode(value, { stream: true });
+      let nlIdx;
+      while ((nlIdx = sseBuffer.indexOf('\n')) !== -1) {
+        const line = sseBuffer.slice(0, nlIdx).trim();
+        sseBuffer = sseBuffer.slice(nlIdx + 1);
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(payload);
+          const delta = parsed.choices?.[0]?.delta?.content || '';
+          if (delta) {
+            fullText += delta;
+            if (typeof onDelta === 'function') onDelta(delta);
+          }
+        } catch {
+          // Ignore malformed keep-alive SSE chunk
+        }
+      }
+    }
+
+    // Flush any remaining UTF-8 bytes
+    const tail = decoder.decode();
+    if (tail) {
+      sseBuffer += tail;
+    }
+    return fullText;
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new Error('云端大脑流式请求超时');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+function findSentenceBreakIndex(text, isFirstSentence) {
+  // Keep first sentence >= 6-7 chars so CosyVoice2 never receives fragile 2-4 char fragments
+  const strongMin = isFirstSentence ? 6 : 18;
+  const softMin = isFirstSentence ? 7 : 28;
+  const hardLimit = isFirstSentence ? 18 : 48;
+
+  let strongIdx = -1;
+  let softIdx = -1;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if ('。！？!?~～\n'.includes(ch)) {
+      if (i + 1 >= strongMin) {
+        strongIdx = i + 1;
+        break;
+      }
+    } else if ('，,；;：:、…'.includes(ch)) {
+      if (softIdx === -1 && i + 1 >= softMin) {
+        softIdx = i + 1;
+      }
+    }
+  }
+
+  if (strongIdx !== -1) return strongIdx;
+  if (softIdx !== -1) return softIdx;
+  if (text.length >= hardLimit) return hardLimit;
+  return -1;
+}
+
+function cleanSpokenChunk(str) {
+  return String(str || '')
+    .replace(/\[remember[:：][^\]]+\]/gi, '')
+    .replace(/\[[a-z_]+\]/gi, '')
+    .replace(/[*_`#]/g, '')
+    .replace(/^[，,、；;：:。！？!?\s]+/, '')
+    .trim();
 }
 
 export function createBrainController(initialCfg) {
@@ -299,7 +457,7 @@ export function createBrainController(initialCfg) {
         `新增历史对话：\n${transcript}`,
       ].join('\n\n');
 
-      const raw = await callSiliconFlowLlm(
+      const raw = await callCloudLlm(
         [
           { role: 'system', content: '你是一个精炼的对话记忆摘要助手，只输出简短摘要正文。' },
           { role: 'user', content: prompt },
@@ -341,7 +499,35 @@ export function createBrainController(initialCfg) {
     }
   }
 
-  async function ask(userText, cfg, { weatherSummary = '', weatherSnapshot = null, onFallbackNotice } = {}) {
+  function handleCloudError(err, cfg, onFallbackNotice) {
+    console.warn('[Brain] Cloud LLM failed, falling back to local demo reply:', err);
+    const status = Number(err?.status) || 0;
+    const msg = String(err?.message || '');
+    const providerLabel = cfg.llmProvider === 'siliconflow' ? '硅基流动' : 'DeepSeek';
+    const isQuota = status === 402 || /402|insufficient|quota|balance/i.test(msg);
+    const isAuth = status === 401 || status === 403 || /401|403|invalid.*(token|key)|unauthorized/i.test(msg);
+
+    let notice = '云端大脑暂不可用，已自动切回本地演示对话';
+    if (isQuota) {
+      cloudLlmBlockedUntil = Date.now() + CLOUD_QUOTA_COOLDOWN_MS;
+      notice = `${providerLabel} 余额不足，已自动切回本地演示对话`;
+    } else if (isAuth) {
+      cloudLlmBlockedUntil = Date.now() + CLOUD_QUOTA_COOLDOWN_MS;
+      notice = `${providerLabel} 密钥无效，已自动切回本地演示对话`;
+    } else if (status === 429) {
+      notice = '云端大脑请求过快，已临时切回本地回应';
+    }
+
+    if (typeof onFallbackNotice === 'function') {
+      onFallbackNotice(notice);
+    }
+  }
+
+  async function askStream(
+    userText,
+    cfg,
+    { weatherSummary = '', weatherSnapshot = null, dinoContext = null, onEmotion, onSentence, onFallbackNotice } = {}
+  ) {
     const cleanInput = String(userText || '').trim();
     if (!cleanInput) {
       return { emotion: 'normal', text: '', newMemories: [] };
@@ -349,56 +535,137 @@ export function createBrainController(initialCfg) {
 
     const inCooldown = Date.now() < cloudLlmBlockedUntil;
     if (!hasCloudLlm(cfg) || inCooldown) {
-      await new Promise((r) => setTimeout(r, 200));
-      const parsed = parseEmotionReply(buildDemoReply(cleanInput, cfg, weatherSnapshot));
+      await new Promise((r) => setTimeout(r, 120));
+      const parsed = parseEmotionReply(buildDemoReply(cleanInput, cfg, weatherSnapshot, dinoContext));
       recordTurn(cleanInput, parsed, cfg);
+      if (typeof onEmotion === 'function') onEmotion(parsed.emotion);
+      if (typeof onSentence === 'function' && parsed.text) onSentence(parsed.text, parsed.emotion);
       return { ...parsed, fellBackToDemo: true };
     }
 
     const maxMsgs = (Number(cfg?.contextTurns) || 8) * 2;
-    const systemContent = buildSystemPrompt(cfg, memoryState, weatherSummary);
+    const systemContent = buildSystemPrompt(cfg, memoryState, weatherSummary, dinoContext);
     const messages = [
       { role: 'system', content: systemContent },
       ...memoryState.history.slice(-maxMsgs).map((m) => ({ role: m.role, content: m.content })),
       { role: 'user', content: cleanInput },
     ];
 
+    let headerResolved = false;
+    let headerBuf = '';
+    let resolvedEmotion = 'normal';
+    let textBuf = '';
+    let streamedRaw = '';
+    let emittedCount = 0;
+
+    const flushAvailableSentences = (forceAll = false) => {
+      // Remove any complete [remember:...] tags already in textBuf
+      textBuf = textBuf.replace(/\[remember[:：][^\]]+\]/gi, '');
+
+      while (true) {
+        const bracketIdx = textBuf.indexOf('[');
+        const safeSlice = !forceAll && bracketIdx >= 0 ? textBuf.slice(0, bracketIdx) : textBuf;
+
+        if (forceAll) {
+          const finalPiece = cleanSpokenChunk(safeSlice);
+          textBuf = '';
+          if (finalPiece && typeof onSentence === 'function') {
+            emittedCount += 1;
+            onSentence(finalPiece, resolvedEmotion);
+          }
+          break;
+        }
+
+        const cutAt = findSentenceBreakIndex(safeSlice, emittedCount === 0);
+        if (cutAt <= 0) break;
+
+        const piece = cleanSpokenChunk(safeSlice.slice(0, cutAt));
+        textBuf = textBuf.slice(cutAt);
+        if (piece && typeof onSentence === 'function') {
+          emittedCount += 1;
+          onSentence(piece, resolvedEmotion);
+        }
+      }
+    };
+
     try {
-      const rawReply = await callSiliconFlowLlm(messages, cfg, { temperature: 0.85, maxTokens: 180 });
+      const fullRaw = await callCloudLlmStream(messages, cfg, {
+        temperature: 0.85,
+        maxTokens: 160,
+        onDelta: (delta) => {
+          streamedRaw += delta;
+          if (!headerResolved) {
+            headerBuf += delta;
+            const trimmedStart = headerBuf.trimStart();
+            if (!trimmedStart) return;
+
+            if (trimmedStart.startsWith('[')) {
+              const closeIdx = trimmedStart.indexOf(']');
+              if (closeIdx !== -1) {
+                const rawTag = trimmedStart.slice(1, closeIdx).toLowerCase().trim();
+                if (VALID_EMOTIONS.has(rawTag)) {
+                  resolvedEmotion = rawTag;
+                }
+                headerResolved = true;
+                textBuf += trimmedStart.slice(closeIdx + 1).trimStart();
+                if (typeof onEmotion === 'function') onEmotion(resolvedEmotion);
+                flushAvailableSentences(false);
+              } else if (trimmedStart.length > 18) {
+                headerResolved = true;
+                textBuf += trimmedStart;
+                if (typeof onEmotion === 'function') onEmotion(resolvedEmotion);
+                flushAvailableSentences(false);
+              }
+            } else {
+              headerResolved = true;
+              textBuf += trimmedStart;
+              if (typeof onEmotion === 'function') onEmotion(resolvedEmotion);
+              flushAvailableSentences(false);
+            }
+          } else {
+            textBuf += delta;
+            flushAvailableSentences(false);
+          }
+        },
+      });
+
+      if (!headerResolved) {
+        headerResolved = true;
+        textBuf += headerBuf;
+        if (typeof onEmotion === 'function') onEmotion(resolvedEmotion);
+      }
+      flushAvailableSentences(true);
+
       cloudLlmBlockedUntil = 0;
-      const parsed = parseEmotionReply(rawReply);
+      const parsed = parseEmotionReply(fullRaw);
       recordTurn(cleanInput, parsed, cfg);
       return parsed;
     } catch (err) {
-      console.warn('[Brain] Cloud LLM failed, falling back to local demo reply:', err);
-      const status = Number(err?.status) || 0;
-      const msg = String(err?.message || '');
-      const isQuota = status === 402 || /402|insufficient|quota|balance/i.test(msg);
-      const isAuth = status === 401 || status === 403 || /401|403|invalid.*token|unauthorized/i.test(msg);
-
-      let notice = '云端大脑暂不可用，已自动切回本地演示对话';
-      if (isQuota) {
-        cloudLlmBlockedUntil = Date.now() + CLOUD_QUOTA_COOLDOWN_MS;
-        notice = '硅基流动余额不足，已自动切回本地演示对话';
-      } else if (isAuth) {
-        cloudLlmBlockedUntil = Date.now() + CLOUD_QUOTA_COOLDOWN_MS;
-        notice = '硅基流动密钥无效，已自动切回本地演示对话';
-      } else if (status === 429) {
-        notice = '云端大脑请求过快，已临时切回本地回应';
+      handleCloudError(err, cfg, onFallbackNotice);
+      if (emittedCount > 0) {
+        // Persist whatever was already spoken aloud so next turn keeps accurate conversation memory
+        const partial = parseEmotionReply(streamedRaw || `[${resolvedEmotion}] ${textBuf}`);
+        if (!partial.emotion || partial.emotion === 'normal') {
+          partial.emotion = resolvedEmotion;
+        }
+        recordTurn(cleanInput, partial, cfg);
+        return partial;
       }
-
-      if (typeof onFallbackNotice === 'function') {
-        onFallbackNotice(notice);
-      }
-
-      const fallback = parseEmotionReply(buildDemoReply(cleanInput, cfg, weatherSnapshot));
+      const fallback = parseEmotionReply(buildDemoReply(cleanInput, cfg, weatherSnapshot, dinoContext));
       recordTurn(cleanInput, fallback, cfg);
+      if (typeof onEmotion === 'function') onEmotion(fallback.emotion);
+      if (typeof onSentence === 'function' && fallback.text) onSentence(fallback.text, fallback.emotion);
       return { ...fallback, fellBackToDemo: true };
     }
   }
 
+  async function ask(userText, cfg, opts = {}) {
+    return askStream(userText, cfg, opts);
+  }
+
   return {
     ask,
+    askStream,
     clearContext,
     resetHistory: clearContext,
     resetCloudCooldown: () => {

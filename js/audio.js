@@ -1,9 +1,11 @@
-import { getSiliconFlowBaseUrl, getSiliconFlowKey } from './config.js?v=20261210j';
-import { getCosyVoiceEmotionPrompt } from './personalities.js?v=20261210j';
-import { buildTtsCacheKey, createTtsCache } from './tts-cache.js?v=20261210j';
+import { getSiliconFlowBaseUrl, getSiliconFlowKey } from './config.js';
+import { getCosyVoiceEmotionPrompt } from './personalities.js';
+import { buildTtsCacheKey, createTtsCache } from './tts-cache.js';
 
 const TTS_TIMEOUT_MS = 16000;
 const CLOUD_QUOTA_COOLDOWN_MS = 10 * 60 * 1000; // 10 min circuit breaker on 402/401/403
+// Strict concurrency=1 avoids SiliconFlow per-key GPU queue contention that delays Chunk #1
+const MAX_CONCURRENT_TTS_FETCH = 1;
 
 // Prosody modulation for zero-key browser SpeechSynthesis fallback
 const BROWSER_EMOTION_PROSODY = {
@@ -54,10 +56,18 @@ function resolveSiliconFlowModel(voiceId) {
   return 'FunAudioLLM/CosyVoice2-0.5B';
 }
 
+const TAIL_SILENCE_PAD_SEC = 0.18; // Prevents Chrome/Android audio buffer from chopping the final ~100ms on onended
+
 export function formatCosyVoiceInput(text, emotion = 'normal', modelName = '', personalityPreset = 'genki') {
   if (!/CosyVoice2/i.test(modelName)) return text;
   const prompt = getCosyVoiceEmotionPrompt(emotion, personalityPreset);
-  return `${prompt}<|endofprompt|>${text}`;
+  // Replace bare trailing '~' (which often truncates soft particles like 呀/呢) and append gentle '……'
+  // so CosyVoice2 fully releases the final vowel instead of cutting off mid-syllable.
+  let safeText = String(text || '').replace(/[~～]+$/g, '').trim();
+  if (safeText && !/[…]{1,2}$|\.\.\.$/.test(safeText)) {
+    safeText = `${safeText}……`;
+  }
+  return `${prompt}<|endofprompt|>${safeText}`;
 }
 
 export async function uploadSiliconFlowVoice({ file, customName, text, cfg }) {
@@ -153,15 +163,20 @@ export function buildSiliconFlowTtsSpec(text, cfg, emotion = 'normal') {
       : cfg.ttsVoice || 'FunAudioLLM/CosyVoice2-0.5B:claire';
 
   const modelName = resolveSiliconFlowModel(effectiveVoice);
+  const isCosy2 = /CosyVoice2/i.test(modelName);
   const styledInput = formatCosyVoiceInput(text, emotion, modelName, cfg.personalityPreset);
-  const speed = Number(cfg.ttsSpeed) || 1.08;
+  const userSpeed = Math.min(1.4, Math.max(0.8, Number(cfg.ttsSpeed) || 1.0));
+  // SiliconFlow CosyVoice2 server-side time-stretching (speed != 1.0) clips the trailing vowel;
+  // always request native speed=1.0 from CosyVoice2 and apply userSpeed cleanly in Web Audio!
+  const apiSpeed = isCosy2 ? 1.0 : userSpeed;
+  const playbackRate = isCosy2 ? userSpeed : 1.0;
   const cacheKey = buildTtsCacheKey({
     model: modelName,
     voice: effectiveVoice,
-    speed,
+    speed: apiSpeed,
     input: styledInput,
   });
-  return { effectiveVoice, modelName, styledInput, speed, cacheKey };
+  return { effectiveVoice, modelName, styledInput, speed: apiSpeed, playbackRate, cacheKey };
 }
 
 export function createAudioEngine({ cache } = {}) {
@@ -176,6 +191,7 @@ export function createAudioEngine({ cache } = {}) {
   let muted = false;
   let speaking = false;
   let cloudTtsBlockedUntil = 0;
+  let warmingFiller = false;
 
   if ('speechSynthesis' in window) {
     window.speechSynthesis.getVoices();
@@ -267,7 +283,7 @@ export function createAudioEngine({ cache } = {}) {
         voice: spec.effectiveVoice,
         response_format: 'mp3',
         sample_rate: 32000,
-        stream: false,
+        stream: true,
         speed: spec.speed,
         gain: 0.0,
       }),
@@ -279,13 +295,68 @@ export function createAudioEngine({ cache } = {}) {
     return await res.arrayBuffer();
   }
 
-  async function playArrayBufferWithLipSync(arrayBuffer, onMouth, mySeq) {
+  function handleCloudTtsFailure(err, onFallbackNotice) {
+    console.warn('[TTS] SiliconFlow TTS failed, falling back to browser cute TTS:', err);
+
+    const status = Number(err?.status) || 0;
+    const msg = String(err?.message || '');
+    const isQuota = status === 402 || /402|insufficient|quota|balance/i.test(msg);
+    const isAuth = status === 401 || status === 403 || /401|403|invalid.*(key|token)|unauthorized/i.test(msg);
+
+    let notice = '云端语音暂不可用，已自动切回浏览器兜底女声';
+    if (isQuota) {
+      cloudTtsBlockedUntil = Date.now() + CLOUD_QUOTA_COOLDOWN_MS;
+      notice = '硅基流动余额不足，已自动切回浏览器兜底女声';
+    } else if (isAuth) {
+      cloudTtsBlockedUntil = Date.now() + CLOUD_QUOTA_COOLDOWN_MS;
+      notice = '硅基流动密钥无效，已自动切回浏览器兜底女声';
+    }
+
+    if (typeof onFallbackNotice === 'function') {
+      onFallbackNotice(notice);
+    }
+  }
+
+  function padAndSmoothAudioBuffer(ctx, rawBuffer) {
+    const channels = rawBuffer.numberOfChannels;
+    const sr = rawBuffer.sampleRate;
+    const origLen = rawBuffer.length;
+    const padSamples = Math.round(sr * TAIL_SILENCE_PAD_SEC);
+    const padded = ctx.createBuffer(channels, origLen + padSamples, sr);
+    const fadeSamples = Math.min(origLen, Math.round(sr * 0.025));
+    const tailCheckSamples = Math.min(origLen, Math.round(sr * 0.02));
+
+    for (let ch = 0; ch < channels; ch++) {
+      const src = rawBuffer.getChannelData(ch);
+      const dst = padded.getChannelData(ch);
+      dst.set(src, 0);
+
+      // Soft cosine fade-out on the last 25ms ONLY if audio ends abruptly at high energy
+      let sumSq = 0;
+      for (let i = origLen - tailCheckSamples; i < origLen; i++) {
+        sumSq += src[i] * src[i];
+      }
+      const tailRms = Math.sqrt(sumSq / Math.max(1, tailCheckSamples));
+      if (tailRms > 0.02 && fadeSamples > 1) {
+        const start = origLen - fadeSamples;
+        for (let i = 0; i < fadeSamples; i++) {
+          const gain = 0.5 * (1 + Math.cos((Math.PI * i) / fadeSamples));
+          dst[start + i] *= gain;
+        }
+      }
+    }
+    return padded;
+  }
+
+  async function playArrayBufferWithLipSync(arrayBuffer, onMouth, mySeq, playbackRate = 1.0) {
     await unlock();
     if (mySeq !== speakSeq) return;
     if (!audioCtx) throw new Error('AudioContext 不可用');
 
-    const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
+    const decoded = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
     if (mySeq !== speakSeq) return;
+    const audioBuffer = padAndSmoothAudioBuffer(audioCtx, decoded);
+    const rate = Math.min(1.4, Math.max(0.8, Number(playbackRate) || 1.0));
 
     return new Promise((resolve) => {
       const source = audioCtx.createBufferSource();
@@ -294,6 +365,7 @@ export function createAudioEngine({ cache } = {}) {
       analyser.smoothingTimeConstant = 0.45;
 
       source.buffer = audioBuffer;
+      source.playbackRate.value = rate;
       source.connect(analyser);
       analyser.connect(audioCtx.destination);
       activeSource = source;
@@ -340,7 +412,7 @@ export function createAudioEngine({ cache } = {}) {
       };
 
       source.onended = finish;
-      const maxMs = Math.max(2500, Math.ceil(audioBuffer.duration * 1000) + 1800);
+      const maxMs = Math.max(2500, Math.ceil((audioBuffer.duration / rate) * 1000) + 1800);
       speechWatchdogId = setTimeout(finish, maxMs);
 
       lipRafId = requestAnimationFrame(updateLip);
@@ -454,7 +526,7 @@ export function createAudioEngine({ cache } = {}) {
             const cachedBuf = await ttsCache.get(spec.cacheKey);
             if (mySeq !== speakSeq) return { source: 'none' };
             if (cachedBuf && cachedBuf.byteLength > 256) {
-              await playArrayBufferWithLipSync(cachedBuf, onMouth, mySeq);
+              await playArrayBufferWithLipSync(cachedBuf, onMouth, mySeq, spec.playbackRate);
               playedCloud = true;
               source = 'cache';
             }
@@ -471,34 +543,15 @@ export function createAudioEngine({ cache } = {}) {
             if (buf && buf.byteLength > 256) {
               cloudTtsBlockedUntil = 0;
               if (cacheable) {
-                // Save pristine copy in background without blocking playback start
                 ttsCache.set(spec.cacheKey, buf, { text }).catch(() => {});
               }
-              await playArrayBufferWithLipSync(buf, onMouth, mySeq);
+              await playArrayBufferWithLipSync(buf, onMouth, mySeq, spec.playbackRate);
               playedCloud = true;
               source = 'cloud';
             }
           } catch (err) {
             if (mySeq !== speakSeq) return { source: 'none' };
-            console.warn('[TTS] SiliconFlow TTS failed, falling back to browser cute TTS:', err);
-
-            const status = Number(err?.status) || 0;
-            const msg = String(err?.message || '');
-            const isQuota = status === 402 || /402|insufficient|quota|balance/i.test(msg);
-            const isAuth = status === 401 || status === 403 || /401|403|invalid.*key|unauthorized/i.test(msg);
-
-            let notice = '云端语音暂不可用，已自动切回浏览器兜底女声';
-            if (isQuota) {
-              cloudTtsBlockedUntil = Date.now() + CLOUD_QUOTA_COOLDOWN_MS;
-              notice = '硅基流动余额不足，已自动切回浏览器兜底女声';
-            } else if (isAuth) {
-              cloudTtsBlockedUntil = Date.now() + CLOUD_QUOTA_COOLDOWN_MS;
-              notice = '硅基流动密钥无效，已自动切回浏览器兜底女声';
-            }
-
-            if (typeof onFallbackNotice === 'function') {
-              onFallbackNotice(notice);
-            }
+            handleCloudTtsFailure(err, onFallbackNotice);
           }
         }
       }
@@ -518,10 +571,363 @@ export function createAudioEngine({ cache } = {}) {
     return { source };
   }
 
+  /**
+   * Instant zero-latency local pet voice for the Little Dinosaur sidekick.
+   * Uses a higher, brisk pitch/rate distinct from the main angel voice and does not move the angel's mouth.
+   */
+  function speakDinoLocal(rawText, { onStart, onEnd } = {}) {
+    const text = cleanTextForSpeech(rawText);
+    if (!text || muted) return Promise.resolve();
+
+    return new Promise((resolve) => {
+      if (!('speechSynthesis' in window)) {
+        resolve();
+        return;
+      }
+
+      stop();
+      const mySeq = ++speakSeq;
+      speaking = true;
+      if (typeof onStart === 'function') onStart();
+
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
+
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'zh-CN';
+      utter.rate = 1.15;
+      utter.pitch = 1.48;
+      utter.volume = 1.0;
+
+      const voice = pickBestChineseVoice();
+      if (voice) utter.voice = voice;
+
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (activeFinish === finish) activeFinish = null;
+        if (speechWatchdogId) {
+          clearTimeout(speechWatchdogId);
+          speechWatchdogId = null;
+        }
+        if (mySeq === speakSeq) {
+          speaking = false;
+        }
+        if (typeof onEnd === 'function') onEnd();
+        resolve();
+      };
+
+      activeFinish = finish;
+      utter.onend = finish;
+      utter.onerror = finish;
+
+      const estMs = Math.max(3200, text.length * 320 + 2200);
+      speechWatchdogId = setTimeout(finish, estMs);
+
+      window.speechSynthesis.speak(utter);
+    });
+  }
+
+  /**
+   * Plays Angel's cached CosyVoice2 callout (<15ms, 0 cloud wait).
+   * On the very first cache miss, speaks instantly via browser cute voice (0ms wait)
+   * and signals caller to warm-cache the real CosyVoice2 clip in the background.
+   */
+  async function speakCalloutInstant(rawText, cfg, { emotion = 'happy', onMouth } = {}) {
+    const text = cleanTextForSpeech(rawText);
+    if (!text || muted) return { source: 'none', needsWarmCache: false };
+
+    stop(onMouth);
+    const mySeq = ++speakSeq;
+    speaking = true;
+
+    try {
+      if (cfg.ttsProvider === 'siliconflow') {
+        const spec = buildSiliconFlowTtsSpec(text, cfg, emotion);
+        try {
+          const cachedBuf = await ttsCache.get(spec.cacheKey);
+          if (mySeq !== speakSeq) return { source: 'none', needsWarmCache: false };
+          if (cachedBuf && cachedBuf.byteLength > 256) {
+            await playArrayBufferWithLipSync(cachedBuf, onMouth, mySeq, spec.playbackRate);
+            return { source: 'cache', needsWarmCache: false };
+          }
+        } catch {
+          // Fall through to instant browser voice on cache read error
+        }
+
+        // Cache miss on first use: speak immediately with browser voice (0ms wait) and cache CosyVoice2 clip later
+        if (mySeq === speakSeq && !muted) {
+          await speakBrowserCuteTts(text, cfg, onMouth, mySeq, emotion);
+        }
+        return { source: 'browser-first', needsWarmCache: Boolean(getSiliconFlowKey(cfg)) };
+      }
+
+      if (mySeq === speakSeq && !muted) {
+        await speakBrowserCuteTts(text, cfg, onMouth, mySeq, emotion);
+      }
+      return { source: 'browser', needsWarmCache: false };
+    } finally {
+      if (mySeq === speakSeq) {
+        speaking = false;
+        stopLipLoops(onMouth);
+      }
+    }
+  }
+
+  /**
+   * Pipelined streaming TTS playback queue:
+   * Accepts sentences incrementally from DeepSeek stream, prefetches CosyVoice2 MP3s (concurrency=1),
+   * and plays them back-to-back with real-time lip-sync.
+   * When `startPaused: true`, background synthesis runs immediately WITHOUT interrupting foreground
+   * playback (e.g., Angel callout + Little Dinosaur local voice), then plays with 0ms gap once
+   * `releasePlayback()` is called!
+   */
+  function createSpeechPipeline(cfg, { onMouth, onFirstPlay, onFallbackNotice, startPaused = false } = {}) {
+    let mySeq = 0;
+    let released = !startPaused;
+    let aborted = false;
+
+    if (released) {
+      stop(onMouth);
+      mySeq = ++speakSeq;
+    }
+
+    const items = [];
+    const fetchQueue = [];
+    let inFlightFetches = 0;
+    let pumpPromise = null;
+    let firstPlayFired = false;
+    let noticeSent = false;
+    let finishedInput = false;
+
+    const isCancelled = () => aborted || (released && mySeq !== speakSeq);
+
+    const emitFallbackOnce = (notice) => {
+      if (noticeSent) return;
+      noticeSent = true;
+      if (typeof onFallbackNotice === 'function') onFallbackNotice(notice);
+    };
+
+    const runFetchQueue = () => {
+      while (inFlightFetches < MAX_CONCURRENT_TTS_FETCH && fetchQueue.length > 0) {
+        const job = fetchQueue.shift();
+        inFlightFetches += 1;
+        job()
+          .catch(() => {})
+          .finally(() => {
+            inFlightFetches -= 1;
+            runFetchQueue();
+          });
+      }
+    };
+
+    const startPump = () => {
+      if (!released || pumpPromise || isCancelled()) return;
+      pumpPromise = (async () => {
+        try {
+          while (items.length > 0 && !isCancelled()) {
+            const item = items.shift();
+            if (muted) continue;
+            const resolved = await item.readyPromise;
+            if (isCancelled() || muted) break;
+
+            if (!firstPlayFired) {
+              firstPlayFired = true;
+              speaking = true;
+              if (typeof onFirstPlay === 'function') onFirstPlay(item.isFiller);
+            }
+
+            if (resolved?.buffer && resolved.buffer.byteLength > 256) {
+              try {
+                await playArrayBufferWithLipSync(resolved.buffer, onMouth, mySeq, item.playbackRate || 1.0);
+              } catch (playErr) {
+                console.warn('[TTS] Pipelined audio decode failed, falling back to browser TTS:', playErr);
+                if (!item.isFiller && !isCancelled() && !muted) {
+                  await speakBrowserCuteTts(item.text, cfg, onMouth, mySeq, item.emotion);
+                }
+              }
+            } else if (!item.isFiller && !isCancelled() && !muted) {
+              await speakBrowserCuteTts(item.text, cfg, onMouth, mySeq, item.emotion);
+            }
+          }
+        } finally {
+          pumpPromise = null;
+          if (released && items.length > 0 && !isCancelled() && !muted) {
+            startPump();
+          } else if (released && finishedInput && mySeq === speakSeq) {
+            speaking = false;
+            stopLipLoops(onMouth);
+          }
+        }
+      })();
+    };
+
+    function releasePlayback() {
+      if (aborted || released) return;
+      released = true;
+      stop(onMouth);
+      mySeq = ++speakSeq;
+      if (items.length > 0 && !muted) {
+        startPump();
+      }
+    }
+
+    async function tryEnqueueCachedFiller(fillerList = []) {
+      if (muted || isCancelled() || cfg.ttsProvider !== 'siliconflow') return false;
+      if (!Array.isArray(fillerList) || fillerList.length === 0) return false;
+
+      const shuffled = [...fillerList].sort(() => Math.random() - 0.5);
+      for (const f of shuffled) {
+        const clean = cleanTextForSpeech(f.text);
+        if (!clean) continue;
+        const spec = buildSiliconFlowTtsSpec(clean, cfg, f.emotion || 'normal');
+        try {
+          const cachedBuf = await ttsCache.get(spec.cacheKey);
+          if (isCancelled()) return false;
+          if (cachedBuf && cachedBuf.byteLength > 256) {
+            if (!firstPlayFired && items.length === 0) {
+              items.push({
+                text: clean,
+                emotion: f.emotion || 'normal',
+                playbackRate: spec.playbackRate,
+                isFiller: true,
+                readyPromise: Promise.resolve({ buffer: cachedBuf, source: 'cache' }),
+              });
+              startPump();
+              return true;
+            }
+            return false;
+          }
+        } catch {
+          // Ignore cache miss errors
+        }
+      }
+      return false;
+    }
+
+    function enqueue(rawSentence, emotion = 'normal') {
+      const text = cleanTextForSpeech(rawSentence);
+      if (!text || muted || isCancelled()) return;
+
+      const useCloud =
+        cfg.ttsProvider === 'siliconflow' &&
+        Boolean(getSiliconFlowKey(cfg)) &&
+        Date.now() >= cloudTtsBlockedUntil;
+
+      if (!useCloud) {
+        items.push({
+          text,
+          emotion,
+          isFiller: false,
+          readyPromise: Promise.resolve({ buffer: null, source: 'browser' }),
+        });
+        startPump();
+        return;
+      }
+
+      const spec = buildSiliconFlowTtsSpec(text, cfg, emotion);
+      let resolveReady;
+      const readyPromise = new Promise((res) => {
+        resolveReady = res;
+      });
+
+      items.push({ text, emotion, playbackRate: spec.playbackRate, isFiller: false, readyPromise });
+      startPump();
+
+      fetchQueue.push(async () => {
+        if (isCancelled() || muted || Date.now() < cloudTtsBlockedUntil) {
+          resolveReady({ buffer: null, source: 'browser' });
+          return;
+        }
+        try {
+          const buf = await fetchSiliconFlowTtsAudio(spec, cfg);
+          if (buf && buf.byteLength > 256) {
+            cloudTtsBlockedUntil = 0;
+            resolveReady({ buffer: buf, source: 'cloud' });
+            return;
+          }
+          resolveReady({ buffer: null, source: 'browser' });
+        } catch (err) {
+          if (!isCancelled()) {
+            handleCloudTtsFailure(err, emitFallbackOnce);
+          }
+          resolveReady({ buffer: null, source: 'browser' });
+        }
+      });
+      runFetchQueue();
+    }
+
+    async function finish() {
+      finishedInput = true;
+      if (!released && !aborted) {
+        releasePlayback();
+      }
+      while (pumpPromise || (items.length > 0 && !isCancelled() && !muted)) {
+        if (!pumpPromise && items.length > 0) startPump();
+        if (pumpPromise) await pumpPromise;
+      }
+      if (released && mySeq === speakSeq) {
+        speaking = false;
+        stopLipLoops(onMouth);
+      }
+    }
+
+    return {
+      tryEnqueueCachedFiller,
+      enqueue,
+      releasePlayback,
+      finish,
+      abort: () => {
+        aborted = true;
+        if (released) stop(onMouth);
+      },
+    };
+  }
+
+  /**
+   * Lazily warms ONE missing ultra-short (~14KB) filler clip in IndexedDB in the background
+   * so future conversations get instant (<15ms) backchannel responses at 0 extra latency.
+   */
+  async function warmOneFillerClip(fillerList = [], cfg) {
+    if (warmingFiller || cfg.ttsProvider !== 'siliconflow') return;
+    if (!getSiliconFlowKey(cfg) || Date.now() < cloudTtsBlockedUntil) return;
+    if (!Array.isArray(fillerList) || fillerList.length === 0) return;
+
+    warmingFiller = true;
+    try {
+      for (const f of fillerList) {
+        const clean = cleanTextForSpeech(f.text);
+        if (!clean) continue;
+        const spec = buildSiliconFlowTtsSpec(clean, cfg, f.emotion || 'normal');
+        const existing = await ttsCache.get(spec.cacheKey);
+        if (existing && existing.byteLength > 256) continue;
+
+        const buf = await fetchSiliconFlowTtsAudio(spec, cfg);
+        if (buf && buf.byteLength > 256) {
+          await ttsCache.set(spec.cacheKey, buf, { text: clean });
+        }
+        // Warm at most 1 tiny clip per turn to be gentle on quota & bandwidth
+        break;
+      }
+    } catch {
+      // Best-effort background warmup; never disrupt user
+    } finally {
+      warmingFiller = false;
+    }
+  }
+
   return {
     unlock,
     speak,
+    speakDinoLocal,
+    speakCalloutInstant,
     stop,
+    createSpeechPipeline,
+    warmOneFillerClip,
     getCacheStats: () => ttsCache.getStats(),
     clearCache: () => ttsCache.clear(),
     resetCloudCooldown: () => {

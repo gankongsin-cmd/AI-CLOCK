@@ -932,6 +932,7 @@ html[data-low-power="false"] dialog::backdrop {
   width: min(760px, 94vw);
   max-height: 90dvh;
   padding: 0;
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 20px;
   background: var(--surface-strong);
@@ -947,7 +948,9 @@ html[data-low-power="false"] dialog::backdrop {
 .settings-form {
   display: flex;
   flex-direction: column;
-  max-height: 90dvh;
+  flex: 1;
+  min-height: 0;
+  max-height: 100%;
 }
 
 .dialog-header {
@@ -957,6 +960,7 @@ html[data-low-power="false"] dialog::backdrop {
   gap: 12px;
   padding: 16px 20px 12px;
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .dialog-title {
@@ -982,6 +986,8 @@ html[data-low-power="false"] dialog::backdrop {
 }
 
 .dialog-body {
+  flex: 1;
+  min-height: 0;
   padding: 16px 20px;
   overflow-y: auto;
   display: flex;
@@ -1255,6 +1261,7 @@ html[data-low-power="false"] dialog::backdrop {
   gap: 10px;
   padding: 12px 20px;
   border-top: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .footer-right {
