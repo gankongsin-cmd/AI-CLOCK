@@ -11,7 +11,7 @@
   <title>Airi Clock · 桌面萌妹语音时钟</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./css/style.css?v=20261210f">
+  <link rel="stylesheet" href="./css/style.css?v=20261210j">
 </head>
 <body>
   <div id="app" class="desk-shell">
@@ -214,7 +214,7 @@
           </button>
         </div>
         <button id="btn-wake-settings" type="button" class="text-btn">
-          ⚙️ 先配置主人信息、记忆或云端 API
+          ⚙️ 先配置主人信息、记忆或 SiliconFlow Key
         </button>
       </div>
     </div>
@@ -234,17 +234,26 @@
       <div class="dialog-body scroller">
         <!-- Quick Cloud Preset Guide -->
         <div class="tip-banner">
-          <strong>最省心全云端组合（推荐）：</strong>
-          填一个 <strong>硅基流动 SiliconFlow Key</strong> 就能同时跑 <em>DeepSeek-V3 对话 + SenseVoice 中文语音识别 + CosyVoice2 可爱女声 TTS</em>；未填 Key 也可先在演示模式体验语音与部位互动。
+          <strong>极简一 Key 方案（自动兜底）：</strong>
+          只需填一个 <strong>硅基流动 SiliconFlow Key</strong>，即可同时驱动对话与 <em>CosyVoice2 情绪女声 / 声音克隆</em>；留空、额度用尽或网络异常时，会自动无缝切回<strong>浏览器兜底情绪女声</strong>与本地回应。
         </div>
 
-        <!-- 1. Character & Performance -->
+        <!-- 1. Character, Clock & Weather -->
         <fieldset class="setting-group">
-          <legend>1. 角色、外观与 2GB 平板优化</legend>
+          <legend>1. 角色、性格、时钟与天气</legend>
           <div class="field-grid">
             <label class="field">
               <span>角色昵称</span>
               <input id="cfg-name" type="text" placeholder="爱莉">
+            </label>
+            <label class="field">
+              <span>性格预设（同步切换人设、部位互动与语音语气）</span>
+              <select id="cfg-personality-preset">
+                <option value="genki">元气甜妹（软萌活泼 · 默认）</option>
+                <option value="yandere">病娇黏人（微黑化占有欲 · 反差甜妹）</option>
+                <option value="gentle">温柔治愈（轻柔体贴 · 贴心陪伴）</option>
+                <option value="tsundere">傲娇大小姐（嘴硬心软 · 别扭可爱）</option>
+              </select>
             </label>
             <label class="field">
               <span>Live2D 模型</span>
@@ -318,7 +327,7 @@
 
         <!-- 2. Master Profile, Fixed Memories & Context Memory -->
         <fieldset class="setting-group">
-          <legend>2. 主人信息、固定记忆与对话上下文记忆</legend>
+          <legend>2. 主人信息与记忆</legend>
           <div class="field-grid">
             <label class="field">
               <span>她对你的称呼（主人昵称）</span>
@@ -377,44 +386,28 @@
           </div>
         </fieldset>
 
-        <!-- 3. Cloud Worker Proxy (Optional) -->
+        <!-- 3. SiliconFlow Unified Cloud (One Key for LLM + CosyVoice2 TTS) -->
         <fieldset class="setting-group">
-          <legend>3. 云端 Worker 代理（可选，填了可免在平板保存 Key）</legend>
+          <legend>3. 硅基流动 SiliconFlow（一 Key 驱动对话 + 语音）</legend>
           <div class="field-grid">
             <label class="field field-full">
-              <span>Cloudflare Worker / 本地服务地址（留空则前端直连云端 API）</span>
-              <input id="cfg-proxy-url" type="url" placeholder="例如 https://your-worker.workers.dev 或留空">
+              <span>SiliconFlow API Key（留空则进入免 Key 本地对话 + 浏览器兜底女声）</span>
+              <input id="cfg-llm-key" type="password" placeholder="pk-... 或 sk-...">
             </label>
-            <label class="field field-full">
-              <span>代理访问令牌（可选，对应 Worker 的 ACCESS_TOKEN）</span>
-              <input id="cfg-proxy-token" type="password" placeholder="留空表示不启用令牌校验">
-            </label>
-          </div>
-        </fieldset>
-
-        <!-- 4. Brain (DeepSeek / SiliconFlow LLM) -->
-        <fieldset class="setting-group">
-          <legend>4. 云端大脑（DeepSeek 对话 API）</legend>
-          <div class="field-grid">
             <label class="field">
-              <span>对话服务商</span>
-              <select id="cfg-llm-provider">
-                <option value="deepseek">DeepSeek 官方 (api.deepseek.com)</option>
-                <option value="siliconflow">硅基流动 SiliconFlow (DeepSeek-V3)</option>
-                <option value="custom">自定义 OpenAI 兼容接口</option>
+              <span>服务节点</span>
+              <select id="cfg-siliconflow-region">
+                <option value="intl">国际版 api.siliconflow.com（海外推荐）</option>
+                <option value="cn">国内版 api.siliconflow.cn（大陆账号）</option>
               </select>
             </label>
             <label class="field">
-              <span>模型名称</span>
-              <input id="cfg-llm-model" type="text" placeholder="deepseek-chat">
+              <span>对话模型</span>
+              <select id="cfg-llm-model-preset"></select>
             </label>
-            <label class="field field-full" id="cfg-llm-url-wrap" hidden>
-              <span>自定义 Chat Completions 地址</span>
-              <input id="cfg-llm-url" type="url" placeholder="https://api.deepseek.com/v1/chat/completions">
-            </label>
-            <label class="field field-full">
-              <span>大脑 API Key（留空则进入免 Key 演示模式）</span>
-              <input id="cfg-llm-key" type="password" placeholder="sk-...">
+            <label class="field field-full" id="cfg-llm-custom-model-wrap" hidden>
+              <span>自定义模型名称</span>
+              <input id="cfg-llm-model" type="text" placeholder="deepseek-ai/DeepSeek-V3.2">
             </label>
             <label class="field field-full">
               <span>角色人设提示词（System Prompt）</span>
@@ -423,100 +416,94 @@
           </div>
         </fieldset>
 
-        <!-- 5. Cute Chinese TTS -->
+        <!-- 4. Emotional Voice (CosyVoice2 + Browser Fallback) & Hands-Free STT -->
         <fieldset class="setting-group">
-          <legend>5. 可爱中文情绪语音合成（TTS）</legend>
+          <legend>4. 情绪语音与免手动听写（含自动兜底）</legend>
           <div class="field-grid">
             <label class="field">
-              <span>TTS 引擎</span>
+              <span>语音引擎</span>
               <select id="cfg-tts-provider">
-                <option value="siliconflow">硅基流动 CosyVoice2（情绪指令 · 推荐）</option>
-                <option value="azure">微软 Azure 免费层 F0（正版晓伊/晓晓 · SSML 情绪 · 50万字/月免费）</option>
-                <option value="browser">浏览器自带中文女声（免 Key · 随情绪自动调音）</option>
-                <option value="openai">通用 OpenAI / 自建 Edge-TTS 兼容接口</option>
+                <option value="siliconflow">硅基流动 CosyVoice2（异常自动兜底）</option>
+                <option value="browser">仅浏览器兜底女声（免 Key · 0 消耗）</option>
               </select>
             </label>
             <label class="field" id="cfg-tts-voice-wrap">
-              <span>音色选择</span>
+              <span>CosyVoice2 音色</span>
               <select id="cfg-tts-voice">
-                <option value="FunAudioLLM/CosyVoice2-0.5B:diana">Diana · 欢快元气少女（最可爱推荐）</option>
-                <option value="FunAudioLLM/CosyVoice2-0.5B:claire">Claire · 温柔甜美女声</option>
+                <option value="FunAudioLLM/CosyVoice2-0.5B:claire">Claire · 温柔甜美女声（默认推荐）</option>
+                <option value="FunAudioLLM/CosyVoice2-0.5B:diana">Diana · 欢快元气少女</option>
                 <option value="FunAudioLLM/CosyVoice2-0.5B:anna">Anna · 软萌治愈女声</option>
                 <option value="FunAudioLLM/CosyVoice2-0.5B:bella">Bella · 活泼明快女声</option>
-                <option value="custom">自定义音色 ID / 克隆音色 URI</option>
+                <option value="custom">自定义 / 克隆音色 URI</option>
               </select>
-            </label>
-            <label class="field" id="cfg-azure-voice-wrap" hidden>
-              <span>Azure 情绪音色</span>
-              <select id="cfg-azure-voice">
-                <option value="zh-CN-XiaoyiNeural">晓伊 XiaoyiNeural（活泼可爱少女 · 9种情绪 · 推荐）</option>
-                <option value="zh-CN-XiaoxiaoNeural">晓晓 XiaoxiaoNeural（甜美多变 · 情绪最全）</option>
-                <option value="zh-CN-XiaoshuangNeural">晓双 XiaoshuangNeural（软萌少女/童声感）</option>
-                <option value="zh-CN-XiaomengNeural">晓梦 XiaomengNeural（轻柔甜美女声）</option>
-              </select>
-            </label>
-            <label class="field" id="cfg-azure-region-wrap" hidden>
-              <span>Azure 区域（马来西亚推荐新加坡节点）</span>
-              <input id="cfg-azure-region" type="text" placeholder="southeastasia">
-            </label>
-            <label class="field field-full" id="cfg-azure-key-wrap" hidden>
-              <span>Azure Speech Key（F0 免费层密钥，仅保存在本机）</span>
-              <input id="cfg-azure-key" type="password" placeholder="粘贴 Azure 语音资源的 KEY 1">
             </label>
             <label class="field field-full" id="cfg-tts-custom-voice-wrap" hidden>
-              <span>自定义音色名称 / URI（如 zh-CN-XiaoyiNeural 或 speech:...）</span>
-              <input id="cfg-tts-custom-voice" type="text" placeholder="FunAudioLLM/CosyVoice2-0.5B:diana">
-            </label>
-            <label class="field field-full" id="cfg-tts-url-wrap" hidden>
-              <span>自定义 TTS 接口地址（/v1/audio/speech）</span>
-              <input id="cfg-tts-url" type="url" placeholder="https://api.siliconflow.cn/v1/audio/speech">
-            </label>
-            <label class="field field-full" id="cfg-audio-key-wrap">
-              <span>语音 API Key（若使用硅基流动大脑 Key 可留空自动复用）</span>
-              <input id="cfg-audio-key" type="password" placeholder="硅基流动 / TTS API Key（留空自动尝试复用硅基流动 Key）">
+              <span>自定义或克隆音色 URI（如 speech:...）</span>
+              <input id="cfg-tts-custom-voice" type="text" placeholder="speech:... 或 FunAudioLLM/CosyVoice2-0.5B:claire">
             </label>
             <label class="field">
               <span>语速（<output id="out-tts-speed">1.08</output>x）</span>
               <input id="cfg-tts-speed" type="range" min="0.8" max="1.4" step="0.02">
             </label>
             <label class="field">
-              <span>浏览器音调可爱度（<output id="out-tts-pitch">1.22</output>）</span>
+              <span>浏览器兜底音调可爱度（<output id="out-tts-pitch">1.22</output>）</span>
               <input id="cfg-tts-pitch" type="range" min="0.9" max="1.5" step="0.02">
             </label>
           </div>
-          <div class="inline-actions">
+
+          <!-- One-click CosyVoice2 Voice Cloning -->
+          <details id="cfg-clone-wrap" class="clone-box">
+            <summary class="clone-summary">🎙️ 上传 5~15 秒音频一键克隆专属音色（CosyVoice2）</summary>
+            <div class="field-grid clone-grid">
+              <label class="field">
+                <span>选择清晰人声参考音频（MP3 / WAV / M4A，&lt;10MB）</span>
+                <input id="clone-audio-file" type="file" accept="audio/*">
+              </label>
+              <label class="field">
+                <span>音色英文代号（可选，仅限字母数字下划线）</span>
+                <input id="clone-voice-name" type="text" placeholder="例如 my_yandere_angel">
+              </label>
+              <label class="field field-full">
+                <span>参考音频对应的准确台词文字（必填，越准确越像）</span>
+                <textarea id="clone-audio-text" rows="2" placeholder="输入这段音频里角色实际说出的文字..."></textarea>
+              </label>
+            </div>
+            <div class="clone-actions">
+              <span id="clone-status-hint" class="field-hint"></span>
+              <button type="button" id="btn-upload-clone" class="secondary-btn small-btn">⬆️ 上传并克隆音色</button>
+            </div>
+          </details>
+
+          <div class="inline-actions inline-actions-split">
+            <div class="cache-status-row">
+              <span id="tts-cache-meta" class="meta-chip">本地互动缓存：0 条</span>
+              <button type="button" id="btn-clear-tts-cache" class="text-btn danger-text small-btn">清空语音缓存</button>
+            </div>
             <button type="button" id="btn-test-tts" class="secondary-btn small-btn">🔊 试听当前情绪语音</button>
           </div>
-        </fieldset>
 
-        <!-- 6. Hands-free Continuous Listening (STT) -->
-        <fieldset class="setting-group">
-          <legend>6. 免手动一直监听（语音识别 STT）</legend>
+          <hr class="setting-divider">
+
           <div class="field-grid">
             <label class="field">
-              <span>监听识别方式</span>
+              <span>免手动听写方式</span>
               <select id="cfg-stt-provider">
-                <option value="auto">智能自动（有语音 Key 走云端 SenseVoice，无 Key 走浏览器）</option>
-                <option value="siliconflow">云端 VAD + 硅基流动 SenseVoiceSmall（国内直连最稳）</option>
-                <option value="groq">云端 VAD + Groq Whisper（海外超快免费）</option>
-                <option value="webspeech">浏览器内置 Web Speech（免 Key，需能连 Google）</option>
+                <option value="webspeech">浏览器内置语音（免 Key · 推荐）</option>
+                <option value="siliconflow">硅基流动 SenseVoiceSmall（仅国内版 .cn）</option>
               </select>
+              <span id="stt-region-hint" class="field-hint" hidden>提示：国际版 .com 暂未开放 SenseVoiceSmall，实际监听将自动使用浏览器内置语音。</span>
             </label>
             <label class="field">
               <span>唤醒词过滤（留空 = 听到说话就自动回应）</span>
               <input id="cfg-wake-words" type="text" placeholder="留空自由聊天，或填：爱莉,小爱,你好">
             </label>
-            <label class="field">
+            <label class="field" id="cfg-vad-threshold-wrap" hidden>
               <span>收音灵敏度阈值（<output id="out-vad-threshold">0.035</output>）</span>
               <input id="cfg-vad-threshold" type="range" min="0.012" max="0.12" step="0.002">
             </label>
-            <label class="field">
+            <label class="field" id="cfg-vad-silence-wrap" hidden>
               <span>说话停顿判定（<output id="out-vad-silence">1.1</output> 秒）</span>
               <input id="cfg-vad-silence" type="range" min="0.6" max="2.2" step="0.1">
-            </label>
-            <label class="field field-full" id="cfg-groq-key-wrap" hidden>
-              <span>Groq API Key</span>
-              <input id="cfg-groq-key" type="password" placeholder="gsk_...">
             </label>
           </div>
         </fieldset>
@@ -536,6 +523,6 @@
   <script src="https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/pixi.js@6.5.10/dist/browser/pixi.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js" defer></script>
-  <script type="module" src="./js/app.js?v=20261210f"></script>
+  <script type="module" src="./js/app.js?v=20261210j"></script>
 </body>
 </html>

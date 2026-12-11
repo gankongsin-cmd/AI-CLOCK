@@ -1,61 +1,9 @@
-import { getEffectiveAudioKey } from './config.js?v=20261210f';
+import { getSiliconFlowBaseUrl, getSiliconFlowKey } from './config.js?v=20261210j';
+import { getCosyVoiceEmotionPrompt } from './personalities.js?v=20261210j';
+import { buildTtsCacheKey, createTtsCache } from './tts-cache.js?v=20261210j';
 
 const TTS_TIMEOUT_MS = 16000;
-const AZURE_SDK_CDN =
-  'https://cdn.jsdelivr.net/npm/microsoft-cognitiveservices-speech-sdk@1.42.0/distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle-min.js';
-
-let azureSdkLoadPromise = null;
-
-// Emotion prompts for SiliconFlow CosyVoice2 (<|endofprompt|> inline style control)
-const COSYVOICE_EMOTION_PROMPTS = {
-  happy: '用非常开心、元气甜美的少女语气说：',
-  shy: '用害羞脸红、轻声撒娇的少女语气说：',
-  surprised: '用惊喜、惊讶又俏皮活泼的语气说：',
-  thinking: '用认真思考、稍微放慢一点的轻柔语气说：',
-  sleepy: '用困困的、软绵绵慢悠悠的撒娇语气说：',
-  sad: '用有点委屈、软萌温柔安慰人的语气说：',
-  normal: '用亲切温柔、轻快自然的少女语气说：',
-};
-
-// Verified Azure Speech SSML <mstts:express-as> styles per voice
-const AZURE_VOICE_STYLE_MAP = {
-  'zh-CN-XiaoyiNeural': {
-    happy: { style: 'cheerful', degree: '1.35', pitch: '+4%', rateScale: 1.04 },
-    shy: { style: 'embarrassed', degree: '1.25', pitch: '+3%', rateScale: 0.96 },
-    surprised: { style: 'cheerful', degree: '1.6', pitch: '+9%', rateScale: 1.08 },
-    thinking: { style: 'gentle', degree: '1.0', pitch: '+0%', rateScale: 0.94 },
-    sleepy: { style: 'gentle', degree: '1.35', pitch: '-4%', rateScale: 0.88 },
-    sad: { style: 'sad', degree: '1.25', pitch: '-4%', rateScale: 0.92 },
-    normal: { style: 'affectionate', degree: '1.1', pitch: '+2%', rateScale: 1.0 },
-  },
-  'zh-CN-XiaoxiaoNeural': {
-    happy: { style: 'cheerful', degree: '1.35', pitch: '+4%', rateScale: 1.04 },
-    shy: { style: 'affectionate', degree: '1.4', pitch: '+3%', rateScale: 0.96 },
-    surprised: { style: 'excited', degree: '1.4', pitch: '+8%', rateScale: 1.08 },
-    thinking: { style: 'calm', degree: '1.0', pitch: '+0%', rateScale: 0.94 },
-    sleepy: { style: 'gentle', degree: '1.35', pitch: '-4%', rateScale: 0.88 },
-    sad: { style: 'sad', degree: '1.25', pitch: '-4%', rateScale: 0.92 },
-    normal: { style: 'affectionate', degree: '1.1', pitch: '+2%', rateScale: 1.0 },
-  },
-  'zh-CN-XiaoshuangNeural': {
-    happy: { style: 'cheerful', degree: '1.3', pitch: '+2%', rateScale: 1.04 },
-    shy: { style: 'chat', degree: '1.0', pitch: '+1%', rateScale: 0.95 },
-    surprised: { style: 'cheerful', degree: '1.5', pitch: '+6%', rateScale: 1.08 },
-    thinking: { style: 'chat', degree: '1.0', pitch: '+0%', rateScale: 0.93 },
-    sleepy: { style: 'chat', degree: '1.0', pitch: '-5%', rateScale: 0.86 },
-    sad: { style: 'chat', degree: '1.0', pitch: '-5%', rateScale: 0.9 },
-    normal: { style: 'chat', degree: '1.0', pitch: '+0%', rateScale: 1.0 },
-  },
-  'zh-CN-XiaomengNeural': {
-    happy: { style: 'chat', degree: '1.1', pitch: '+5%', rateScale: 1.05 },
-    shy: { style: 'chat', degree: '1.0', pitch: '+3%', rateScale: 0.95 },
-    surprised: { style: 'chat', degree: '1.1', pitch: '+9%', rateScale: 1.08 },
-    thinking: { style: 'chat', degree: '1.0', pitch: '+0%', rateScale: 0.94 },
-    sleepy: { style: 'chat', degree: '1.0', pitch: '-5%', rateScale: 0.87 },
-    sad: { style: 'chat', degree: '1.0', pitch: '-5%', rateScale: 0.9 },
-    normal: { style: 'chat', degree: '1.0', pitch: '+1%', rateScale: 1.0 },
-  },
-};
+const CLOUD_QUOTA_COOLDOWN_MS = 10 * 60 * 1000; // 10 min circuit breaker on 402/401/403
 
 // Prosody modulation for zero-key browser SpeechSynthesis fallback
 const BROWSER_EMOTION_PROSODY = {
@@ -65,8 +13,15 @@ const BROWSER_EMOTION_PROSODY = {
   thinking: { rateDelta: -0.06, pitchDelta: -0.02 },
   sleepy: { rateDelta: -0.15, pitchDelta: -0.1 },
   sad: { rateDelta: -0.1, pitchDelta: -0.08 },
+  jealous: { rateDelta: -0.07, pitchDelta: -0.05 },
   normal: { rateDelta: 0, pitchDelta: 0 },
 };
+
+function createHttpError(message, status) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
 
 function fetchWithTimeout(url, options = {}, timeoutMs = TTS_TIMEOUT_MS) {
   const controller = new AbortController();
@@ -79,15 +34,6 @@ function fetchWithTimeout(url, options = {}, timeoutMs = TTS_TIMEOUT_MS) {
       throw err;
     })
     .finally(() => clearTimeout(timer));
-}
-
-function escapeXml(str) {
-  return String(str || '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&apos;');
 }
 
 function cleanTextForSpeech(text) {
@@ -108,128 +54,58 @@ function resolveSiliconFlowModel(voiceId) {
   return 'FunAudioLLM/CosyVoice2-0.5B';
 }
 
-export function buildAzureSsml(text, { voice = 'zh-CN-XiaoyiNeural', emotion = 'normal', speed = 1.08 } = {}) {
-  const safeVoice = escapeXml(voice || 'zh-CN-XiaoyiNeural');
-  const safeText = escapeXml(text);
-  const emo = AZURE_VOICE_STYLE_MAP[voice]?.[emotion] || AZURE_VOICE_STYLE_MAP[voice]?.normal || null;
-
-  const baseRate = Math.min(1.4, Math.max(0.75, Number(speed) || 1.08));
-  const finalRate = Math.min(1.5, Math.max(0.7, baseRate * (emo ? emo.rateScale : 1)));
-  const ratePct = `${finalRate >= 1 ? '+' : ''}${Math.round((finalRate - 1) * 100)}%`;
-  const pitch = emo ? emo.pitch : '+0%';
-
-  const innerProsody = `<prosody rate="${ratePct}" pitch="${pitch}">${safeText}</prosody>`;
-  const content = emo?.style
-    ? `<mstts:express-as style="${emo.style}" styledegree="${emo.degree}">${innerProsody}</mstts:express-as>`
-    : innerProsody;
-
-  return (
-    `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" ` +
-    `xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="zh-CN">` +
-    `<voice name="${safeVoice}">${content}</voice></speak>`
-  );
-}
-
-export function formatCosyVoiceInput(text, emotion = 'normal', modelName = '') {
+export function formatCosyVoiceInput(text, emotion = 'normal', modelName = '', personalityPreset = 'genki') {
   if (!/CosyVoice2/i.test(modelName)) return text;
-  const prompt = COSYVOICE_EMOTION_PROMPTS[emotion] || COSYVOICE_EMOTION_PROMPTS.normal;
+  const prompt = getCosyVoiceEmotionPrompt(emotion, personalityPreset);
   return `${prompt}<|endofprompt|>${text}`;
 }
 
-function ensureAzureSpeechSdk() {
-  if (window.SpeechSDK) return Promise.resolve(window.SpeechSDK);
-  if (azureSdkLoadPromise) return azureSdkLoadPromise;
+export async function uploadSiliconFlowVoice({ file, customName, text, cfg }) {
+  const apiKey = getSiliconFlowKey(cfg);
+  if (!apiKey) {
+    throw new Error('请先在上方填写硅基流动 API Key');
+  }
+  if (!file) {
+    throw new Error('请先选择一个 5~15 秒的参考音频文件（MP3 / WAV / M4A）');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('音频文件不能超过 10MB（建议截取 5~15 秒清晰人声）');
+  }
+  const cleanText = String(text || '').trim();
+  if (!cleanText) {
+    throw new Error('请填写这段参考音频里实际念出的台词文字');
+  }
+  const safeName =
+    String(customName || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 32) || `airi_${Date.now().toString(36)}`;
 
-  azureSdkLoadPromise = new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = AZURE_SDK_CDN;
-    script.async = true;
+  const form = new FormData();
+  form.append('model', 'FunAudioLLM/CosyVoice2-0.5B');
+  form.append('customName', safeName);
+  form.append('text', cleanText);
+  form.append('file', file, file.name || 'reference.mp3');
 
-    const timer = setTimeout(() => {
-      azureSdkLoadPromise = null;
-      reject(new Error('Azure 语音 SDK 加载超时'));
-    }, 12000);
-
-    script.onload = () => {
-      clearTimeout(timer);
-      if (window.SpeechSDK) {
-        resolve(window.SpeechSDK);
-      } else {
-        azureSdkLoadPromise = null;
-        reject(new Error('Azure 语音 SDK 初始化失败'));
-      }
-    };
-    script.onerror = () => {
-      clearTimeout(timer);
-      azureSdkLoadPromise = null;
-      reject(new Error('Azure 语音 SDK 加载失败'));
-    };
-
-    document.head.appendChild(script);
-  });
-
-  return azureSdkLoadPromise;
-}
-
-async function fetchAzureSdkAudio(text, cfg, emotion) {
-  const key = (cfg.azureKey || '').trim();
-  const region = (cfg.azureRegion || 'southeastasia').trim();
-  const voice = (cfg.azureVoice || 'zh-CN-XiaoyiNeural').trim();
-  if (!key || !region) return null;
-
-  const SpeechSDK = await ensureAzureSpeechSdk();
-  const speechConfig = SpeechSDK.SpeechConfig.fromSubscription(key, region);
-  speechConfig.speechSynthesisOutputFormat =
-    SpeechSDK.SpeechSynthesisOutputFormat.Audio24Khz96KBitRateMonoMp3;
-
-  const ssml = buildAzureSsml(text, {
-    voice,
-    emotion,
-    speed: Number(cfg.ttsSpeed) || 1.08,
-  });
-
-  // Pass null audioConfig so SDK returns raw MP3 ArrayBuffer for our Web Audio lip-sync player
-  const synthesizer = new SpeechSDK.SpeechSynthesizer(speechConfig, null);
-
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const cleanup = () => {
-      try {
-        synthesizer.close();
-      } catch {
-        // Ignore
-      }
-    };
-
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(new Error('Azure 情绪语音合成超时'));
-    }, TTS_TIMEOUT_MS);
-
-    synthesizer.speakSsmlAsync(
-      ssml,
-      (result) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        cleanup();
-        if (result && result.reason === SpeechSDK.ResultReason.SynthesizingAudioCompleted && result.audioData) {
-          resolve(result.audioData);
-        } else {
-          reject(new Error(result?.errorDetails || 'Azure 语音合成被取消'));
-        }
-      },
-      (err) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        cleanup();
-        reject(new Error(String(err || 'Azure 语音合成失败')));
-      }
-    );
-  });
+  const url = `${getSiliconFlowBaseUrl(cfg)}/v1/uploads/audio/voice`;
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+    },
+    30000
+  );
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw createHttpError(`上传克隆失败 (${res.status}) ${errText.slice(0, 100)}`, res.status);
+  }
+  const data = await res.json();
+  if (!data?.uri) {
+    throw new Error('接口未返回音色 URI');
+  }
+  return { uri: data.uri, customName: safeName };
 }
 
 function scoreChineseCuteVoice(voice) {
@@ -270,7 +146,26 @@ function pickBestChineseVoice() {
   return best;
 }
 
-export function createAudioEngine() {
+export function buildSiliconFlowTtsSpec(text, cfg, emotion = 'normal') {
+  const effectiveVoice =
+    cfg.ttsVoice === 'custom'
+      ? (cfg.ttsCustomVoice || 'FunAudioLLM/CosyVoice2-0.5B:claire').trim()
+      : cfg.ttsVoice || 'FunAudioLLM/CosyVoice2-0.5B:claire';
+
+  const modelName = resolveSiliconFlowModel(effectiveVoice);
+  const styledInput = formatCosyVoiceInput(text, emotion, modelName, cfg.personalityPreset);
+  const speed = Number(cfg.ttsSpeed) || 1.08;
+  const cacheKey = buildTtsCacheKey({
+    model: modelName,
+    voice: effectiveVoice,
+    speed,
+    input: styledInput,
+  });
+  return { effectiveVoice, modelName, styledInput, speed, cacheKey };
+}
+
+export function createAudioEngine({ cache } = {}) {
+  const ttsCache = cache || createTtsCache();
   let audioCtx = null;
   let activeSource = null;
   let activeFinish = null;
@@ -280,8 +175,8 @@ export function createAudioEngine() {
   let speechWatchdogId = null;
   let muted = false;
   let speaking = false;
+  let cloudTtsBlockedUntil = 0;
 
-  // Pre-warm voices list (Chrome populates asynchronously)
   if ('speechSynthesis' in window) {
     window.speechSynthesis.getVoices();
     window.speechSynthesis.onvoiceschanged = () => {
@@ -348,7 +243,6 @@ export function createAudioEngine() {
       }
     }
 
-    // Always resolve any in-flight playback Promise so callers never deadlock
     const pendingFinish = activeFinish;
     activeFinish = null;
     speaking = false;
@@ -357,94 +251,32 @@ export function createAudioEngine() {
     }
   }
 
-  async function fetchCloudTtsAudio(text, cfg, emotion = 'normal') {
-    if (cfg.ttsProvider === 'azure') {
-      return await fetchAzureSdkAudio(text, cfg, emotion);
+  async function fetchSiliconFlowTtsAudio(spec, cfg) {
+    const apiKey = getSiliconFlowKey(cfg);
+    if (!apiKey) return null;
+
+    const res = await fetchWithTimeout(`${getSiliconFlowBaseUrl(cfg)}/v1/audio/speech`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: spec.modelName,
+        input: spec.styledInput,
+        voice: spec.effectiveVoice,
+        response_format: 'mp3',
+        sample_rate: 32000,
+        stream: false,
+        speed: spec.speed,
+        gain: 0.0,
+      }),
+    });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      throw createHttpError(`硅基流动语音失败 (${res.status}) ${errBody.slice(0, 80)}`, res.status);
     }
-
-    const effectiveVoice =
-      cfg.ttsVoice === 'custom'
-        ? (cfg.ttsCustomVoice || 'FunAudioLLM/CosyVoice2-0.5B:diana').trim()
-        : cfg.ttsVoice;
-
-    const proxy = (cfg.proxyUrl || '').trim().replace(/\/+$/, '');
-    const audioKey = getEffectiveAudioKey(cfg);
-
-    if (proxy) {
-      const headers = { 'Content-Type': 'application/json' };
-      if (cfg.proxyToken && cfg.proxyToken.trim()) {
-        headers['X-Access-Token'] = cfg.proxyToken.trim();
-      }
-      if (audioKey) {
-        headers.Authorization = `Bearer ${audioKey}`;
-      }
-      const res = await fetchWithTimeout(`${proxy}/api/tts`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          provider: cfg.ttsProvider,
-          input: text,
-          emotion,
-          voice: effectiveVoice,
-          speed: Number(cfg.ttsSpeed) || 1.08,
-          ttsUrl: cfg.ttsCustomUrl || '',
-        }),
-      });
-      if (!res.ok) {
-        throw new Error(`云端代理 TTS 失败 (${res.status})`);
-      }
-      return await res.arrayBuffer();
-    }
-
-    if (cfg.ttsProvider === 'siliconflow') {
-      if (!audioKey) return null;
-      const modelName = resolveSiliconFlowModel(effectiveVoice);
-      const styledInput = formatCosyVoiceInput(text, emotion, modelName);
-
-      const res = await fetchWithTimeout('https://api.siliconflow.cn/v1/audio/speech', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${audioKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: modelName,
-          input: styledInput,
-          voice: effectiveVoice,
-          response_format: 'mp3',
-          sample_rate: 32000,
-          stream: false,
-          speed: Number(cfg.ttsSpeed) || 1.08,
-          gain: 0.0,
-        }),
-      });
-      if (!res.ok) {
-        throw new Error(`硅基流动 TTS 请求失败 (${res.status})`);
-      }
-      return await res.arrayBuffer();
-    }
-
-    if (cfg.ttsProvider === 'openai' && cfg.ttsCustomUrl && cfg.ttsCustomUrl.trim()) {
-      const headers = { 'Content-Type': 'application/json' };
-      if (audioKey) headers.Authorization = `Bearer ${audioKey}`;
-      const res = await fetchWithTimeout(cfg.ttsCustomUrl.trim(), {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model: 'tts-1',
-          input: text,
-          voice: effectiveVoice,
-          response_format: 'mp3',
-          speed: Number(cfg.ttsSpeed) || 1.08,
-        }),
-      });
-      if (!res.ok) {
-        throw new Error(`自定义 TTS 请求失败 (${res.status})`);
-      }
-      return await res.arrayBuffer();
-    }
-
-    return null;
+    return await res.arrayBuffer();
   }
 
   async function playArrayBufferWithLipSync(arrayBuffer, onMouth, mySeq) {
@@ -583,42 +415,97 @@ export function createAudioEngine() {
   async function speak(
     rawText,
     cfg,
-    { emotion = 'normal', onMouth, onStart, onEnd, onFallbackNotice, ignoreMute = false } = {}
+    {
+      emotion = 'normal',
+      onMouth,
+      onStart,
+      onEnd,
+      onFallbackNotice,
+      ignoreMute = false,
+      bypassCooldown = false,
+      cacheable = false,
+    } = {}
   ) {
     const text = cleanTextForSpeech(rawText);
-    if (!text) return;
+    if (!text) return { source: 'none' };
 
     stop(onMouth);
 
     if (muted && !ignoreMute) {
-      return;
+      return { source: 'none' };
     }
 
     const mySeq = ++speakSeq;
     speaking = true;
     if (typeof onStart === 'function') onStart();
 
+    let source = 'none';
+
     try {
       let playedCloud = false;
-      if (cfg.ttsProvider !== 'browser') {
-        try {
-          const buf = await fetchCloudTtsAudio(text, cfg, emotion);
-          if (mySeq !== speakSeq) return;
-          if (buf && buf.byteLength > 256) {
-            await playArrayBufferWithLipSync(buf, onMouth, mySeq);
-            playedCloud = true;
+      const inCooldown = !bypassCooldown && Date.now() < cloudTtsBlockedUntil;
+
+      if (cfg.ttsProvider === 'siliconflow') {
+        const spec = buildSiliconFlowTtsSpec(text, cfg, emotion);
+
+        // 1) Cache-first for repeatable lines (body taps, wake greeting): 0 quota, instant, works even offline/in cooldown
+        if (cacheable && !bypassCooldown) {
+          try {
+            const cachedBuf = await ttsCache.get(spec.cacheKey);
+            if (mySeq !== speakSeq) return { source: 'none' };
+            if (cachedBuf && cachedBuf.byteLength > 256) {
+              await playArrayBufferWithLipSync(cachedBuf, onMouth, mySeq);
+              playedCloud = true;
+              source = 'cache';
+            }
+          } catch (cacheErr) {
+            console.warn('[TTS] Cached audio replay failed, falling back:', cacheErr);
           }
-        } catch (err) {
-          if (mySeq !== speakSeq) return;
-          console.warn('[TTS] Cloud TTS failed, falling back to browser cute TTS:', err);
-          if (typeof onFallbackNotice === 'function') {
-            onFallbackNotice('云端语音暂不可用，已自动切换浏览器可爱女声');
+        }
+
+        // 2) Cloud synthesis on cache miss (when not in quota/auth cooldown)
+        if (!playedCloud && !inCooldown) {
+          try {
+            const buf = await fetchSiliconFlowTtsAudio(spec, cfg);
+            if (mySeq !== speakSeq) return { source: 'none' };
+            if (buf && buf.byteLength > 256) {
+              cloudTtsBlockedUntil = 0;
+              if (cacheable) {
+                // Save pristine copy in background without blocking playback start
+                ttsCache.set(spec.cacheKey, buf, { text }).catch(() => {});
+              }
+              await playArrayBufferWithLipSync(buf, onMouth, mySeq);
+              playedCloud = true;
+              source = 'cloud';
+            }
+          } catch (err) {
+            if (mySeq !== speakSeq) return { source: 'none' };
+            console.warn('[TTS] SiliconFlow TTS failed, falling back to browser cute TTS:', err);
+
+            const status = Number(err?.status) || 0;
+            const msg = String(err?.message || '');
+            const isQuota = status === 402 || /402|insufficient|quota|balance/i.test(msg);
+            const isAuth = status === 401 || status === 403 || /401|403|invalid.*key|unauthorized/i.test(msg);
+
+            let notice = '云端语音暂不可用，已自动切回浏览器兜底女声';
+            if (isQuota) {
+              cloudTtsBlockedUntil = Date.now() + CLOUD_QUOTA_COOLDOWN_MS;
+              notice = '硅基流动余额不足，已自动切回浏览器兜底女声';
+            } else if (isAuth) {
+              cloudTtsBlockedUntil = Date.now() + CLOUD_QUOTA_COOLDOWN_MS;
+              notice = '硅基流动密钥无效，已自动切回浏览器兜底女声';
+            }
+
+            if (typeof onFallbackNotice === 'function') {
+              onFallbackNotice(notice);
+            }
           }
         }
       }
 
       if (!playedCloud && mySeq === speakSeq && (!muted || ignoreMute)) {
         await speakBrowserCuteTts(text, cfg, onMouth, mySeq, emotion);
+        source = 'browser';
       }
     } finally {
       if (mySeq === speakSeq) {
@@ -627,12 +514,20 @@ export function createAudioEngine() {
       }
       if (typeof onEnd === 'function') onEnd();
     }
+
+    return { source };
   }
 
   return {
     unlock,
     speak,
     stop,
+    getCacheStats: () => ttsCache.getStats(),
+    clearCache: () => ttsCache.clear(),
+    resetCloudCooldown: () => {
+      cloudTtsBlockedUntil = 0;
+    },
+    isCloudInCooldown: () => Date.now() < cloudTtsBlockedUntil,
     isSpeaking: () => speaking,
     isMuted: () => muted,
     setMuted: (v, onMouth) => {

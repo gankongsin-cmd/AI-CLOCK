@@ -42,19 +42,32 @@ export const MODEL_PRESETS = {
   },
 };
 
-export const LLM_ENDPOINTS = {
-  deepseek: {
-    url: 'https://api.deepseek.com/v1/chat/completions',
-    defaultModel: 'deepseek-chat',
-  },
-  siliconflow: {
-    url: 'https://api.siliconflow.cn/v1/chat/completions',
-    defaultModel: 'deepseek-ai/DeepSeek-V3',
-  },
+export const SILICONFLOW_MODELS = {
+  intl: [
+    { id: 'deepseek-ai/DeepSeek-V3.2', label: 'DeepSeek-V3.2（对话自然 · 推荐）' },
+    { id: 'deepseek-ai/DeepSeek-V4.1-Flash', label: 'DeepSeek-V4.1-Flash（更低延迟）' },
+    { id: 'zai-org/GLM-5.3-Flash', label: 'GLM-5.3-Flash（极速省额度）' },
+    { id: 'Qwen/Qwen3.8-27B', label: 'Qwen3.8-27B（中文细腻）' },
+  ],
+  cn: [
+    { id: 'deepseek-ai/DeepSeek-V3', label: 'DeepSeek-V3（国内版推荐）' },
+    { id: 'Qwen/Qwen2.5-7B-Instruct', label: 'Qwen2.5-7B（轻量快速）' },
+  ],
 };
+
+export function getSiliconFlowBaseUrl(cfg) {
+  return cfg?.siliconflowRegion === 'cn'
+    ? 'https://api.siliconflow.cn'
+    : 'https://api.siliconflow.com';
+}
+
+export function getDefaultLlmModel(siliconflowRegion = 'intl') {
+  return siliconflowRegion === 'cn' ? 'deepseek-ai/DeepSeek-V3' : 'deepseek-ai/DeepSeek-V3.2';
+}
 
 export const DEFAULT_CONFIG = {
   name: '爱莉',
+  personalityPreset: 'genki', // genki | yandere | gentle | tsundere
   modelPreset: 'angel',
   customModelUrl: '',
   theme: 'midnight',
@@ -80,36 +93,25 @@ export const DEFAULT_CONFIG = {
   persistContext: true,
   autoSummarize: true,
 
-  // Optional Cloudflare Worker / local proxy URL (e.g. https://xxx.workers.dev)
-  proxyUrl: '',
-  proxyToken: '',
-
-  // Cloud LLM (DeepSeek / SiliconFlow / Custom OpenAI compatible)
-  llmProvider: 'deepseek',
-  llmModel: 'deepseek-chat',
-  llmCustomUrl: '',
+  // SiliconFlow Unified Cloud Config (one key powers LLM + CosyVoice2 TTS + voice cloning)
+  siliconflowRegion: 'intl', // intl (api.siliconflow.com) | cn (api.siliconflow.cn)
   llmKey: '',
+  llmModel: 'deepseek-ai/DeepSeek-V3.2',
   persona:
-    '你是住在桌面上的元气可爱、软萌贴心的二次元看板娘。说话自然简短（每次回复尽量控制在 1~3 句、45 字以内，适合语音播报），语气轻快甜美，偶尔用“呀、呢、啦、嘿嘿”，绝不使用 Markdown 符号、星号或表情符号。每次回复的最开头必须带上且仅带一个情绪标签：[happy]、[shy]、[surprised]、[thinking]、[sleepy]、[sad] 或 [normal]。',
+    '你是住在桌面上的元气可爱、软萌贴心的二次元看板娘。说话自然简短（每次回复尽量控制在 1~3 句、45 字以内，适合语音播报），语气轻快甜美，偶尔用“呀、呢、啦、嘿嘿”，绝不使用 Markdown 符号、星号或表情符号。每次回复的最开头必须带上且仅带一个情绪标签：[happy]、[shy]、[surprised]、[thinking]、[sleepy]、[sad]、[jealous] 或 [normal]。',
 
-  // Cute Chinese TTS
-  ttsProvider: 'siliconflow', // siliconflow | azure | browser | openai
-  ttsVoice: 'FunAudioLLM/CosyVoice2-0.5B:diana',
+  // Emotional TTS: SiliconFlow CosyVoice2 (auto-fallback) or Browser Fallback only
+  ttsProvider: 'siliconflow', // siliconflow | browser
+  ttsVoice: 'FunAudioLLM/CosyVoice2-0.5B:claire',
   ttsCustomVoice: '',
-  ttsCustomUrl: 'https://api.siliconflow.cn/v1/audio/speech',
-  audioKey: '',
-  azureKey: '',
-  azureRegion: 'southeastasia',
-  azureVoice: 'zh-CN-XiaoyiNeural',
   ttsSpeed: 1.08,
   ttsPitch: 1.22,
 
   // Hands-free STT
-  sttProvider: 'auto', // auto | siliconflow | groq | webspeech
+  sttProvider: 'webspeech', // webspeech | siliconflow (cn only)
   wakeWords: '',
   vadThreshold: 0.035,
   vadSilenceSec: 1.1,
-  groqKey: '',
 };
 
 export function sanitizeFixedMemories(list) {
@@ -129,21 +131,37 @@ export function sanitizeFixedMemories(list) {
 function normalizeConfig(raw) {
   const merged = { ...DEFAULT_CONFIG, ...(raw || {}) };
   merged.name = String(merged.name || '').trim() || DEFAULT_CONFIG.name;
+  merged.personalityPreset = ['genki', 'yandere', 'gentle', 'tsundere'].includes(merged.personalityPreset)
+    ? merged.personalityPreset
+    : 'genki';
+  merged.siliconflowRegion = merged.siliconflowRegion === 'cn' ? 'cn' : 'intl';
   merged.timeFormat = merged.timeFormat === '24h' ? '24h' : '12h';
   merged.nightDimEnabled = merged.nightDimEnabled !== false;
+
   const startH = Number(merged.nightDimStart);
   const endH = Number(merged.nightDimEnd);
   merged.nightDimStart = Number.isFinite(startH) ? ((Math.round(startH) % 24) + 24) % 24 : 23;
   merged.nightDimEnd = Number.isFinite(endH) ? ((Math.round(endH) % 24) + 24) % 24 : 7;
+
   merged.weatherEnabled = merged.weatherEnabled !== false;
   merged.weatherCity = String(merged.weatherCity || '').trim() || DEFAULT_CONFIG.weatherCity;
   const lat = Number(merged.weatherLat);
   const lon = Number(merged.weatherLon);
   merged.weatherLat = Number.isFinite(lat) && lat >= -90 && lat <= 90 ? lat : DEFAULT_CONFIG.weatherLat;
   merged.weatherLon = Number.isFinite(lon) && lon >= -180 && lon <= 180 ? lon : DEFAULT_CONFIG.weatherLon;
-  merged.azureRegion = String(merged.azureRegion || '').trim() || DEFAULT_CONFIG.azureRegion;
-  merged.azureVoice = String(merged.azureVoice || '').trim() || DEFAULT_CONFIG.azureVoice;
-  merged.azureKey = String(merged.azureKey || '').trim();
+
+  // Migrate legacy separate audioKey / old default deepseek-chat cleanly
+  const trimmedKey = String(merged.llmKey || '').trim() || String(merged.audioKey || '').trim();
+  merged.llmKey = trimmedKey;
+  const rawModel = String(merged.llmModel || '').trim();
+  merged.llmModel =
+    !rawModel || rawModel === 'deepseek-chat'
+      ? getDefaultLlmModel(merged.siliconflowRegion)
+      : rawModel;
+
+  merged.ttsProvider = merged.ttsProvider === 'browser' ? 'browser' : 'siliconflow';
+  merged.sttProvider = merged.sttProvider === 'siliconflow' ? 'siliconflow' : 'webspeech';
+
   merged.masterName = String(merged.masterName || '').trim() || DEFAULT_CONFIG.masterName;
   merged.masterBirthday = String(merged.masterBirthday || '').trim();
   merged.masterBio = String(merged.masterBio || '').trim();
@@ -235,32 +253,22 @@ export function clearMemoryState() {
   }
 }
 
+export function getSiliconFlowKey(cfg) {
+  return String(cfg?.llmKey || cfg?.audioKey || '').trim();
+}
+
 export function getEffectiveAudioKey(cfg) {
-  if (cfg.audioKey && cfg.audioKey.trim()) return cfg.audioKey.trim();
-  if (
-    (cfg.llmProvider === 'siliconflow' ||
-      (cfg.llmProvider === 'custom' && /siliconflow\./i.test(cfg.llmCustomUrl || ''))) &&
-    cfg.llmKey &&
-    cfg.llmKey.trim()
-  ) {
-    return cfg.llmKey.trim();
-  }
-  return '';
+  return getSiliconFlowKey(cfg);
 }
 
 export function hasCloudLlm(cfg) {
-  if (cfg.proxyUrl && cfg.proxyUrl.trim()) return true;
-  if (!cfg.llmKey || !cfg.llmKey.trim()) return false;
-  if (cfg.llmProvider === 'custom' && !(cfg.llmCustomUrl && cfg.llmCustomUrl.trim())) {
-    return false;
-  }
-  return true;
+  return Boolean(getSiliconFlowKey(cfg));
 }
 
 export function resolveSttMode(cfg) {
-  if (cfg.sttProvider !== 'auto') return cfg.sttProvider;
-  if (cfg.proxyUrl && cfg.proxyUrl.trim()) return 'siliconflow';
-  if (getEffectiveAudioKey(cfg)) return 'siliconflow';
-  if (cfg.groqKey && cfg.groqKey.trim()) return 'groq';
+  // SenseVoiceSmall is only available on China api.siliconflow.cn
+  if (cfg.sttProvider === 'siliconflow' && cfg.siliconflowRegion === 'cn' && getSiliconFlowKey(cfg)) {
+    return 'siliconflow';
+  }
   return 'webspeech';
 }

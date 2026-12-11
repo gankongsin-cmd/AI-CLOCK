@@ -1181,6 +1181,73 @@ html[data-low-power="false"] dialog::backdrop {
   justify-content: flex-end;
 }
 
+.inline-actions-split {
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.cache-status-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.setting-divider {
+  border: none;
+  border-top: 1px dashed var(--border);
+  margin: 14px 0 12px;
+}
+
+.clone-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px dashed var(--border);
+  background: rgba(255, 143, 184, 0.05);
+}
+
+.clone-box[hidden] {
+  display: none;
+}
+
+.clone-summary {
+  cursor: pointer;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--accent);
+  list-style: none;
+}
+
+.clone-summary::-webkit-details-marker {
+  display: none;
+}
+
+.clone-grid {
+  margin-top: 10px;
+}
+
+.clone-box input[type="file"] {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.8rem;
+}
+
+.clone-actions {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .dialog-footer {
   display: flex;
   align-items: center;

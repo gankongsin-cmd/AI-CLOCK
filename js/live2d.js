@@ -1,4 +1,4 @@
-import { MODEL_PRESETS } from './config.js?v=20261210f';
+import { MODEL_PRESETS } from './config.js?v=20261210j';
 
 const EMOTION_META = {
   normal: { label: '🌸 待机中', smile: 0.25, cheek: 0.15, brow: 0, tiltZ: 0, mouthForm: 0.25 },
@@ -8,6 +8,7 @@ const EMOTION_META = {
   thinking: { label: '💭 思考中', smile: 0.0, cheek: 0.05, brow: -0.2, tiltZ: -10, mouthForm: -0.15 },
   sleepy: { label: '🌙 困困的', smile: 0.15, cheek: 0.2, brow: -0.35, tiltZ: 8, mouthForm: 0.0 },
   sad: { label: '💧 委屈', smile: 0.0, cheek: 0.1, brow: -0.65, tiltZ: -6, mouthForm: -0.7 },
+  jealous: { label: '🖤 吃醋中', smile: 0.15, cheek: 0.92, brow: -0.75, tiltZ: -9, mouthForm: 0.55 },
 };
 
 // Dedicated expression parameter targets for 白发天使 (曲奇小羊)
@@ -20,6 +21,7 @@ const ANGEL_EMOTION_MAP = {
   thinking: { eyeForm: -0.1, eyeOpenScale: 0.9, browForm: -0.4, eyeScale: 0.0 },
   sleepy: { eyeForm: 0.35, eyeOpenScale: 0.42, browForm: -0.5, eyeScale: -0.15 },
   sad: { eyeForm: -0.85, eyeOpenScale: 0.68, browForm: -1.0, eyeScale: -0.2 },
+  jealous: { eyeForm: -0.5, eyeOpenScale: 0.92, browForm: -0.95, eyeScale: -0.45 },
 };
 
 const HARU_EXPRESSION_MAP = {
@@ -30,6 +32,7 @@ const HARU_EXPRESSION_MAP = {
   thinking: 'F04',
   sleepy: 'F07',
   sad: 'F02',
+  jealous: 'F02',
 };
 
 const BODY_PART_META = {
@@ -262,6 +265,10 @@ export function createLive2DStage({ onTap } = {}) {
     } else if (currentEmotion === 'shy') {
       fx = -0.25 + 0.08 * Math.sin(t * 0.8);
       fy = -0.14;
+    } else if (currentEmotion === 'jealous') {
+      // Intense yandere stare: chin slightly down, eyes locked forward
+      fx = 0.05 * Math.sin(t * 0.55);
+      fy = -0.2;
     }
 
     fc.focus(fx, fy);

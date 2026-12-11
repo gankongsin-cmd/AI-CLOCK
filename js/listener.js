@@ -1,4 +1,4 @@
-import { getEffectiveAudioKey, resolveSttMode } from './config.js?v=20261210f';
+import { getSiliconFlowBaseUrl, getSiliconFlowKey, resolveSttMode } from './config.js?v=20261210j';
 
 const TARGET_SAMPLE_RATE = 16000;
 const MAX_UTTERANCE_SEC = 11;
@@ -233,51 +233,27 @@ export function createHandsFreeListener({
   }
 
   async function transcribeCloudWav(wavBlob) {
-    const proxy = (config.proxyUrl || '').trim().replace(/\/+$/, '');
-    const sttMode = resolveSttMode(config);
     const form = new FormData();
     form.append('file', wavBlob, 'speech.wav');
 
-    if (proxy) {
-      form.append('provider', sttMode);
-      const headers = {};
-      if (config.proxyToken && config.proxyToken.trim()) {
-        headers['X-Access-Token'] = config.proxyToken.trim();
-      }
-      const key = sttMode === 'groq' ? (config.groqKey || '').trim() : getEffectiveAudioKey(config);
-      if (key) headers.Authorization = `Bearer ${key}`;
-
-      const res = await fetchWithTimeout(`${proxy}/api/stt`, { method: 'POST', headers, body: form });
-      if (!res.ok) throw new Error(`云端代理 STT 失败 (${res.status})`);
-      const data = await res.json();
-      return data.text || '';
-    }
-
-    if (sttMode === 'groq') {
-      const key = (config.groqKey || '').trim();
-      if (!key) throw new Error('未填写 Groq API Key');
-      form.append('model', 'whisper-large-v3-turbo');
-      form.append('language', 'zh');
-      const res = await fetchWithTimeout('https://api.groq.com/openai/v1/audio/transcriptions', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${key}` },
-        body: form,
-      });
-      if (!res.ok) throw new Error(`Groq STT 失败 (${res.status})`);
-      const data = await res.json();
-      return data.text || '';
-    }
-
-    // Default cloud STT: SiliconFlow SenseVoiceSmall
-    const key = getEffectiveAudioKey(config);
-    if (!key) throw new Error('未填写硅基流动语音 API Key');
+    // SiliconFlow SenseVoiceSmall (China .cn)
+    const key = getSiliconFlowKey(config);
+    if (!key) throw new Error('未填写硅基流动 API Key');
     form.append('model', 'FunAudioLLM/SenseVoiceSmall');
-    const res = await fetchWithTimeout('https://api.siliconflow.cn/v1/audio/transcriptions', {
+    const res = await fetchWithTimeout(`${getSiliconFlowBaseUrl(config)}/v1/audio/transcriptions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}` },
       body: form,
     });
-    if (!res.ok) throw new Error(`硅基流动 STT 失败 (${res.status})`);
+    if (!res.ok) {
+      if (config.siliconflowRegion !== 'cn' && (res.status === 400 || res.status === 404)) {
+        throw new Error('硅基流动国际版暂不含 SenseVoice 听写，请改选「浏览器内置语音」');
+      }
+      if (res.status === 402) {
+        throw new Error('硅基流动额度不足 (402)，可改用免费浏览器语音');
+      }
+      throw new Error(`硅基流动听写失败 (${res.status})`);
+    }
     const data = await res.json();
     return data.text || '';
   }
@@ -465,7 +441,7 @@ export function createHandsFreeListener({
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
       if (typeof onError === 'function') {
-        onError('当前浏览器不支持内置语音识别，请在设置中填写硅基流动或 Groq API Key 启用云端监听');
+        onError('当前浏览器不支持内置语音识别，建议改用 Chrome 浏览器（或使用国内版硅基流动 .cn 启用云端听写）');
       }
       return;
     }

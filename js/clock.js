@@ -1,13 +1,16 @@
+import { getPersonalityPreset } from './personalities.js?v=20261210j';
+
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
-function getPeriodGreeting(hour) {
-  if (hour < 5) return '深夜啦，早点休息呀';
-  if (hour < 9) return '早安，元气满满的一天';
-  if (hour < 12) return '上午好';
-  if (hour < 14) return '中午好，记得吃饭哦';
-  if (hour < 18) return '下午好，喝杯水吧';
-  if (hour < 22) return '晚上好';
-  return '夜深了，辛苦啦';
+function getPeriodGreeting(hour, personalityPreset = 'genki') {
+  const g = getPersonalityPreset(personalityPreset).greetings;
+  if (hour < 5) return g.lateNight;
+  if (hour < 9) return g.morning;
+  if (hour < 12) return g.forenoon;
+  if (hour < 14) return g.noon;
+  if (hour < 18) return g.afternoon;
+  if (hour < 22) return g.evening;
+  return g.night;
 }
 
 function getChineseDayPeriod(hour) {
@@ -73,7 +76,7 @@ export function isWithinNightWindow(hour, startHour = 23, endHour = 7) {
   return h >= s && h < e;
 }
 
-export function createClockController(initialFormat = '12h', { onMinuteChange } = {}) {
+export function createClockController(initialFormat = '12h', { onMinuteChange, personalityPreset = 'genki' } = {}) {
   const elHours = document.getElementById('clock-hours');
   const elMinutes = document.getElementById('clock-minutes');
   const elSeconds = document.getElementById('clock-seconds');
@@ -85,6 +88,7 @@ export function createClockController(initialFormat = '12h', { onMinuteChange } 
   const elDriftBox = document.getElementById('clock-drift-box');
 
   let timeFormat = initialFormat === '24h' ? '24h' : '12h';
+  let activePersonality = personalityPreset || 'genki';
   let lastMinuteKey = '';
   let running = false;
   let tickTimerId = null;
@@ -133,7 +137,7 @@ export function createClockController(initialFormat = '12h', { onMinuteChange } 
       elTime.setAttribute('datetime', `${hh24}:${mm}`);
       elDate.textContent = `${now.getMonth() + 1}月${now.getDate()}日`;
       elWeekday.textContent = WEEKDAYS[now.getDay()];
-      elGreeting.textContent = getPeriodGreeting(h);
+      elGreeting.textContent = getPeriodGreeting(h, activePersonality);
       if (typeof onMinuteChange === 'function') {
         onMinuteChange(now);
       }
@@ -143,6 +147,11 @@ export function createClockController(initialFormat = '12h', { onMinuteChange } 
   function setFormat(nextFormat) {
     timeFormat = nextFormat === '24h' ? '24h' : '12h';
     tick();
+  }
+
+  function setPersonality(nextPreset) {
+    activePersonality = nextPreset || 'genki';
+    elGreeting.textContent = getPeriodGreeting(new Date().getHours(), activePersonality);
   }
 
   function scheduleNextTick() {
@@ -182,5 +191,5 @@ export function createClockController(initialFormat = '12h', { onMinuteChange } 
     }
   }
 
-  return { start, stop, setFormat };
+  return { start, stop, setFormat, setPersonality };
 }

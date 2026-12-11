@@ -1,118 +1,26 @@
 import {
   DEFAULT_CONFIG,
-  LLM_ENDPOINTS,
   MAX_FIXED_MEMORIES,
+  SILICONFLOW_MODELS,
+  getDefaultLlmModel,
   loadConfig,
   resolveSttMode,
   sanitizeFixedMemories,
   saveConfig,
-} from './config.js?v=20261210f';
+} from './config.js?v=20261210j';
 import {
   createClockController,
   formatChineseClockPhrase,
   isBirthdayToday,
   isWithinNightWindow,
-} from './clock.js?v=20261210f';
-import { createLive2DStage } from './live2d.js?v=20261210f';
-import { createAudioEngine } from './audio.js?v=20261210f';
-import { createHandsFreeListener } from './listener.js?v=20261210f';
-import { createBrainController } from './brain.js?v=20261210f';
-import { createWeatherController, geocodeCity } from './weather.js?v=20261210f';
-
-const BODY_TAP_LINES = {
-  head_pat: {
-    normal: [
-      { emotion: 'happy', text: '嘿嘿，被{master}摸头好舒服呀，感觉充满电了呢！' },
-      { emotion: 'shy', text: '嗯嗯~ {master}的手暖暖的，再多摸一会儿也可以哦。' },
-      { emotion: 'happy', text: '哇，是摸头杀！{name}今天也是最乖的桌面小助手哦！' },
-    ],
-    combo: [
-      { emotion: 'shy', text: '呜哇，{master}一直摸头的话，头发都要被揉成小鸟窝啦，嘿嘿~' },
-      { emotion: 'sleepy', text: '唔……被{master}摸得太舒服，都快要眯着眼睛打瞌睡啦~' },
-    ],
-  },
-  cheek: {
-    normal: [
-      { emotion: 'shy', text: '呀！{master}干嘛突然戳我的脸蛋呀，软软的很好捏吗？' },
-      { emotion: 'surprised', text: '呜哇，偷袭脸颊犯规啦！脸都要被{master}戳红了呢！' },
-      { emotion: 'shy', text: '嘿嘿，{master}是不是觉得我脸颊鼓鼓的很可爱呀？' },
-    ],
-    combo: [
-      { emotion: 'shy', text: '喂——{master}别一直戳啦，再戳脸蛋真的要变包子啦！' },
-      { emotion: 'happy', text: '好啦好啦，看在是{master}的份上，今天特许你多捏两下哦！' },
-    ],
-  },
-  hair_side: {
-    normal: [
-      { emotion: 'shy', text: '呀，耳朵旁边好痒呀！{master}不要偷偷碰我头发啦~' },
-      { emotion: 'happy', text: '嘿嘿，是在帮{name}整理刘海吗？{master}真温柔呀！' },
-      { emotion: 'surprised', text: '唔嗯！轻轻撩头发会让我心跳加速的啦！' },
-    ],
-    combo: [
-      { emotion: 'shy', text: '呜哇，耳朵真的超级怕痒的，{master}你肯定是故意的吧！' },
-    ],
-  },
-  shoulder: {
-    normal: [
-      { emotion: 'happy', text: '我在呢我在呢！{master}拍我肩膀是有什么事想聊天吗？' },
-      { emotion: 'surprised', text: '嗯？{master}叫我吗？直接开口说话我就能听到哦！' },
-      { emotion: 'happy', text: '收到召唤！{name}随时在桌面上陪着{master}呢！' },
-    ],
-    combo: [
-      { emotion: 'happy', text: '哈哈，不用一直拍啦{master}，我一直都有乖乖看着你哦！' },
-    ],
-  },
-  wing: {
-    normal: [
-      { emotion: 'shy', text: '呀！小翅膀毛茸茸的很敏感的，{master}轻轻摸就好啦~' },
-      { emotion: 'happy', text: '嘿嘿，天使翅膀是不是软乎乎的？只有{master}才可以碰哦！' },
-      { emotion: 'surprised', text: '呜哇，挠翅膀的话羽毛都要炸开啦！' },
-    ],
-    combo: [
-      { emotion: 'shy', text: '唔~ 一直顺着翅膀毛摸的话，我真的会舒服到飞起来哦{master}！' },
-    ],
-  },
-  chest: {
-    normal: [
-      { emotion: 'shy', text: '呀！{master}不可以乱戳领结啦，会害羞的！' },
-      { emotion: 'surprised', text: '呜哇！突然点哪里呢，{name}都要脸红冒烟啦！' },
-      { emotion: 'shy', text: '喂——这个领结我系了好久的，{master}不许把它弄歪哦！' },
-    ],
-    combo: [
-      { emotion: 'shy', text: '哼！{master}再这样欺负人的话，我可要假装生气三秒钟啦！' },
-      { emotion: 'surprised', text: '呜呜，{master}是大坏蛋，明明知道人家会害羞还一直戳！' },
-    ],
-  },
-  hand: {
-    normal: [
-      { emotion: 'happy', text: '嘿嘿，牵到{master}的手啦！要一直陪着我哦~' },
-      { emotion: 'shy', text: '拉着我的袖子，{master}是在跟我撒娇吗？真可爱呀！' },
-      { emotion: 'happy', text: '和{master}拉钩钩，今天也要开心度过每一分钟哦！' },
-    ],
-    combo: [
-      { emotion: 'shy', text: '唔~ 一直牵着手不放开的话，我会变得更黏人的哦{master}！' },
-    ],
-  },
-  waist: {
-    normal: [
-      { emotion: 'surprised', text: '哈哈哈哈好痒呀！{master}快停手，腰这里最怕痒啦！' },
-      { emotion: 'shy', text: '呀！不要突然戳肚子啦，刚吃饱会笑岔气的！' },
-      { emotion: 'surprised', text: '呜哇，{master}怎么发现我的痒痒肉了，救命呀哈哈！' },
-    ],
-    combo: [
-      { emotion: 'happy', text: '哈哈哈哈投降投降啦！{master}饶命呀，肚子都要笑酸啦！' },
-    ],
-  },
-  skirt: {
-    normal: [
-      { emotion: 'surprised', text: '诶？！{master}不许偷偷扯我的裙角啦！' },
-      { emotion: 'shy', text: '呜哇，抓裙子干嘛呀，真是拿调皮的{master}没办法呢！' },
-    ],
-    combo: [
-      { emotion: 'shy', text: '喂——再扯裙摆的话，我就要把你的小秘密记在小本本里啦！' },
-    ],
-  },
-};
+} from './clock.js?v=20261210j';
+import { createLive2DStage } from './live2d.js?v=20261210j';
+import { createAudioEngine, uploadSiliconFlowVoice } from './audio.js?v=20261210j';
+import { formatBytesCompact } from './tts-cache.js?v=20261210j';
+import { createHandsFreeListener } from './listener.js?v=20261210j';
+import { createBrainController } from './brain.js?v=20261210j';
+import { createWeatherController, geocodeCity } from './weather.js?v=20261210j';
+import { getPersonalityPreset } from './personalities.js?v=20261210j';
 
 const TOP_BAR_IDLE_MS = 10000;
 
@@ -157,8 +65,15 @@ const btnCloseSettings = document.getElementById('btn-close-settings');
 const btnCancelSettings = document.getElementById('btn-cancel-settings');
 const btnResetSettings = document.getElementById('btn-reset-settings');
 const btnTestTts = document.getElementById('btn-test-tts');
+const ttsCacheMeta = document.getElementById('tts-cache-meta');
+const btnClearTtsCache = document.getElementById('btn-clear-tts-cache');
 const btnLocateWeather = document.getElementById('btn-locate-weather');
 const weatherLocateHint = document.getElementById('weather-locate-hint');
+const btnUploadClone = document.getElementById('btn-upload-clone');
+const cloneAudioFile = document.getElementById('clone-audio-file');
+const cloneVoiceName = document.getElementById('clone-voice-name');
+const cloneAudioText = document.getElementById('clone-audio-text');
+const cloneStatusHint = document.getElementById('clone-status-hint');
 const fixedMemoryListEl = document.getElementById('fixed-memory-list');
 const newMemoryInput = document.getElementById('new-memory-input');
 const btnAddMemory = document.getElementById('btn-add-memory');
@@ -167,6 +82,7 @@ const btnClearContext = document.getElementById('btn-clear-context');
 
 // Controllers
 const clock = createClockController(config.timeFormat, {
+  personalityPreset: config.personalityPreset,
   onMinuteChange: (now) => syncNightMode(now),
 });
 const weather = createWeatherController();
@@ -180,7 +96,8 @@ function formatLine(template) {
 }
 
 function pickTapReaction(part, combo) {
-  const bank = BODY_TAP_LINES[part] || BODY_TAP_LINES.shoulder;
+  const preset = getPersonalityPreset(config.personalityPreset);
+  const bank = preset.tapLines[part] || preset.tapLines.shoulder;
   const pool = combo >= 3 && bank.combo && bank.combo.length > 0 ? bank.combo : bank.normal;
   const item = pool[Math.floor(Math.random() * pool.length)];
   return {
@@ -195,7 +112,9 @@ const stage = createLive2DStage({
     if (busy || now - lastTapSpeakAt < 2000) return;
     lastTapSpeakAt = now;
     const reaction = pickTapReaction(part, combo);
-    speakDirect(reaction.text, reaction.emotion, label, angelOverride);
+    const effectiveOverride = reaction.emotion === 'jealous' ? null : angelOverride;
+    const effectiveBadge = reaction.emotion === 'jealous' ? '🖤 吃醋中' : label;
+    speakDirect(reaction.text, reaction.emotion, effectiveBadge, effectiveOverride, { cacheable: true });
   },
 });
 
@@ -345,6 +264,7 @@ function applyAppearance(cfg) {
   document.documentElement.dataset.lowPower = String(Boolean(cfg.lowPower));
   perfBadge.textContent = cfg.lowPower ? '2GB 省电' : '标准画质';
   clock.setFormat(cfg.timeFormat);
+  clock.setPersonality(cfg.personalityPreset);
   syncNightMode(new Date());
 }
 
@@ -380,7 +300,13 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-async function speakDirect(text, emotion = 'happy', badgeOverride = '', angelOverride = null) {
+async function speakDirect(
+  text,
+  emotion = 'happy',
+  badgeOverride = '',
+  angelOverride = null,
+  { cacheable = false } = {}
+) {
   if (busy) return;
   busy = true;
   listener.setPaused(true);
@@ -393,6 +319,7 @@ async function speakDirect(text, emotion = 'happy', badgeOverride = '', angelOve
   try {
     await audio.speak(text, config, {
       emotion,
+      cacheable,
       onMouth: (level) => stage.setMouthOpen(level),
       onFallbackNotice: (notice) => showModeAlert(notice, 6000),
     });
@@ -423,6 +350,7 @@ async function handleUserUtterance(userText) {
     const { emotion, text, newMemories } = await brain.ask(clean, config, {
       weatherSummary: weather.getPromptSummary(),
       weatherSnapshot: weather.getSnapshot(),
+      onFallbackNotice: (notice) => showModeAlert(notice, 6500),
     });
 
     if (config.autoRemember && Array.isArray(newMemories) && newMemories.length > 0) {
@@ -489,13 +417,11 @@ function disableHandsFree() {
 }
 
 function buildWakeGreeting(micReady) {
+  const preset = getPersonalityPreset(config.personalityPreset);
   const master = config.masterName || '主人';
   const name = config.name || '爱莉';
   const bday = isBirthdayToday(config.masterBirthday) ? `今天还是你的生日呢，生日快乐呀！` : '';
-  if (micReady) {
-    return `${master}好呀！${bday}我是${name}，已经帮你开启免手动监听啦，随时对我说话吧！`;
-  }
-  return `${master}好呀！${bday}我是${name}，麦克风暂时没连上，不过点点我也能陪你玩哦！`;
+  return preset.wakeText({ master, name, bday, micReady });
 }
 
 // ==========================================================================
@@ -520,7 +446,7 @@ btnStartHandsfree.addEventListener('click', async () => {
   if (micReady) {
     listener.setPaused(true);
   }
-  await speakDirect(buildWakeGreeting(micReady), 'happy');
+  await speakDirect(buildWakeGreeting(micReady), 'happy', '', null, { cacheable: true });
 });
 
 btnStartSilent.addEventListener('click', async () => {
@@ -555,6 +481,7 @@ btnMute.addEventListener('click', () => {
 btnGreet.addEventListener('click', async () => {
   wakeOverlay.hidden = true;
   await audio.unlock();
+  const preset = getPersonalityPreset(config.personalityPreset);
   const master = config.masterName || '主人';
   const timePhrase = formatChineseClockPhrase(new Date(), config.timeFormat);
   const w = weather.getSnapshot();
@@ -562,10 +489,10 @@ btnGreet.addEventListener('click', async () => {
     w && (w.isRain || (Number.isFinite(w.next3hRainProb) && w.next3hRainProb >= 50))
       ? `外面${w.city}${w.text}，出门记得带伞哦！`
       : '';
-  const text = isBirthdayToday(config.masterBirthday)
-    ? `现在是${timePhrase}啦，祝${master}生日快乐！今天也要超级开心哦！`
-    : `现在是${timePhrase}啦，${weatherTip}${master}今天过得开心吗？有事随时叫我哦！`;
-  await speakDirect(text, 'happy');
+  const isBirthday = isBirthdayToday(config.masterBirthday);
+  const text = preset.greetText({ master, timePhrase, weatherTip, isBirthday });
+  const greetEmotion = config.personalityPreset === 'yandere' && !isBirthday ? 'shy' : 'happy';
+  await speakDirect(text, greetEmotion);
 });
 
 btnFullscreen.addEventListener('click', async () => {
@@ -590,6 +517,7 @@ btnSettings.addEventListener('click', () => {
 // ==========================================================================
 const fieldIds = {
   name: 'cfg-name',
+  personalityPreset: 'cfg-personality-preset',
   modelPreset: 'cfg-model-preset',
   customModelUrl: 'cfg-custom-model-url',
   theme: 'cfg-theme',
@@ -609,31 +537,44 @@ const fieldIds = {
   contextTurns: 'cfg-context-turns',
   persistContext: 'cfg-persist-context',
   autoSummarize: 'cfg-auto-summarize',
-  proxyUrl: 'cfg-proxy-url',
-  proxyToken: 'cfg-proxy-token',
-  llmProvider: 'cfg-llm-provider',
+  siliconflowRegion: 'cfg-siliconflow-region',
+  llmModelPreset: 'cfg-llm-model-preset',
   llmModel: 'cfg-llm-model',
-  llmCustomUrl: 'cfg-llm-url',
   llmKey: 'cfg-llm-key',
   persona: 'cfg-persona',
   ttsProvider: 'cfg-tts-provider',
   ttsVoice: 'cfg-tts-voice',
   ttsCustomVoice: 'cfg-tts-custom-voice',
-  ttsCustomUrl: 'cfg-tts-url',
-  audioKey: 'cfg-audio-key',
-  azureKey: 'cfg-azure-key',
-  azureRegion: 'cfg-azure-region',
-  azureVoice: 'cfg-azure-voice',
   ttsSpeed: 'cfg-tts-speed',
   ttsPitch: 'cfg-tts-pitch',
   sttProvider: 'cfg-stt-provider',
   wakeWords: 'cfg-wake-words',
   vadThreshold: 'cfg-vad-threshold',
   vadSilenceSec: 'cfg-vad-silence',
-  groqKey: 'cfg-groq-key',
 };
 
 const el = (id) => document.getElementById(id);
+
+function populateLlmModelSelect(region, selectedModel) {
+  const selectEl = el(fieldIds.llmModelPreset);
+  const models = SILICONFLOW_MODELS[region === 'cn' ? 'cn' : 'intl'] || SILICONFLOW_MODELS.intl;
+  selectEl.textContent = '';
+  for (const item of models) {
+    const opt = document.createElement('option');
+    opt.value = item.id;
+    opt.textContent = item.label;
+    selectEl.appendChild(opt);
+  }
+  const customOpt = document.createElement('option');
+  customOpt.value = 'custom';
+  customOpt.textContent = '自定义模型名称...';
+  selectEl.appendChild(customOpt);
+
+  const normalized = String(selectedModel || '').trim() || getDefaultLlmModel(region);
+  const matched = models.some((m) => m.id === normalized);
+  selectEl.value = matched ? normalized : 'custom';
+  el(fieldIds.llmModel).value = normalized;
+}
 
 function renderFixedMemoryList() {
   fixedMemoryListEl.textContent = '';
@@ -688,6 +629,20 @@ function syncContextStatusDisplay() {
   el('cfg-context-summary').value = snap.summary;
 }
 
+async function syncTtsCacheDisplay() {
+  if (!ttsCacheMeta) return;
+  try {
+    const stats = await audio.getCacheStats();
+    if (stats.count > 0) {
+      ttsCacheMeta.textContent = `本地互动缓存：${stats.count} 条（${formatBytesCompact(stats.totalBytes)} · 零消耗秒播）`;
+    } else {
+      ttsCacheMeta.textContent = '本地互动缓存：0 条（戳身体部位后自动永久缓存）';
+    }
+  } catch {
+    ttsCacheMeta.textContent = '本地互动缓存：0 条';
+  }
+}
+
 function syncConditionalSettingsFields() {
   el('cfg-custom-model-wrap').hidden = el('cfg-model-preset').value !== 'custom';
   const nightDisabled = !el('cfg-night-dim-enabled').checked;
@@ -697,18 +652,21 @@ function syncConditionalSettingsFields() {
   el('cfg-weather-city-wrap').hidden = weatherDisabled;
   el('cfg-weather-lat-wrap').hidden = weatherDisabled;
   el('cfg-weather-lon-wrap').hidden = weatherDisabled;
-  el('cfg-llm-url-wrap').hidden = el('cfg-llm-provider').value !== 'custom';
-  const ttsProvider = el('cfg-tts-provider').value;
-  const isAzure = ttsProvider === 'azure';
+
+  el('cfg-llm-custom-model-wrap').hidden = el(fieldIds.llmModelPreset).value !== 'custom';
+
+  const ttsProvider = el(fieldIds.ttsProvider).value;
   const isBrowserTts = ttsProvider === 'browser';
-  el('cfg-tts-voice-wrap').hidden = isAzure || isBrowserTts;
-  el('cfg-tts-custom-voice-wrap').hidden = isAzure || isBrowserTts || el('cfg-tts-voice').value !== 'custom';
-  el('cfg-tts-url-wrap').hidden = ttsProvider !== 'openai';
-  el('cfg-audio-key-wrap').hidden = isAzure || isBrowserTts;
-  el('cfg-azure-voice-wrap').hidden = !isAzure;
-  el('cfg-azure-region-wrap').hidden = !isAzure;
-  el('cfg-azure-key-wrap').hidden = !isAzure;
-  el('cfg-groq-key-wrap').hidden = el('cfg-stt-provider').value !== 'groq';
+  el('cfg-tts-voice-wrap').hidden = isBrowserTts;
+  el('cfg-tts-custom-voice-wrap').hidden = isBrowserTts || el(fieldIds.ttsVoice).value !== 'custom';
+  el('cfg-clone-wrap').hidden = isBrowserTts;
+
+  const sttProvider = el(fieldIds.sttProvider).value;
+  const region = el(fieldIds.siliconflowRegion).value;
+  const showVadControls = sttProvider === 'siliconflow' && region === 'cn';
+  el('cfg-vad-threshold-wrap').hidden = !showVadControls;
+  el('cfg-vad-silence-wrap').hidden = !showVadControls;
+  el('stt-region-hint').hidden = !(sttProvider === 'siliconflow' && region !== 'cn');
 
   el('out-context-turns').textContent = String(el('cfg-context-turns').value);
   el('out-tts-speed').textContent = Number(el('cfg-tts-speed').value).toFixed(2);
@@ -719,6 +677,7 @@ function syncConditionalSettingsFields() {
 
 function populateSettingsForm(cfg) {
   el(fieldIds.name).value = cfg.name;
+  el(fieldIds.personalityPreset).value = cfg.personalityPreset;
   el(fieldIds.modelPreset).value = cfg.modelPreset;
   el(fieldIds.customModelUrl).value = cfg.customModelUrl;
   el(fieldIds.theme).value = cfg.theme;
@@ -744,30 +703,35 @@ function populateSettingsForm(cfg) {
   newMemoryInput.value = '';
   renderFixedMemoryList();
 
-  el(fieldIds.proxyUrl).value = cfg.proxyUrl;
-  el(fieldIds.proxyToken).value = cfg.proxyToken;
-  el(fieldIds.llmProvider).value = cfg.llmProvider;
-  el(fieldIds.llmModel).value = cfg.llmModel;
-  el(fieldIds.llmCustomUrl).value = cfg.llmCustomUrl;
+  el(fieldIds.siliconflowRegion).value = cfg.siliconflowRegion;
+  populateLlmModelSelect(cfg.siliconflowRegion, cfg.llmModel);
   el(fieldIds.llmKey).value = cfg.llmKey;
   el(fieldIds.persona).value = cfg.persona;
+  if (cloneStatusHint) cloneStatusHint.textContent = '';
+
   el(fieldIds.ttsProvider).value = cfg.ttsProvider;
-  el(fieldIds.ttsVoice).value = cfg.ttsVoice;
-  el(fieldIds.ttsCustomVoice).value = cfg.ttsCustomVoice;
-  el(fieldIds.ttsCustomUrl).value = cfg.ttsCustomUrl;
-  el(fieldIds.audioKey).value = cfg.audioKey;
-  el(fieldIds.azureKey).value = cfg.azureKey;
-  el(fieldIds.azureRegion).value = cfg.azureRegion;
-  el(fieldIds.azureVoice).value = cfg.azureVoice;
+  const voiceSelect = el(fieldIds.ttsVoice);
+  const validVoice = Array.from(voiceSelect.options).some((opt) => opt.value === cfg.ttsVoice);
+  if (validVoice) {
+    voiceSelect.value = cfg.ttsVoice;
+    el(fieldIds.ttsCustomVoice).value = cfg.ttsCustomVoice || '';
+  } else if (cfg.ttsVoice) {
+    voiceSelect.value = 'custom';
+    el(fieldIds.ttsCustomVoice).value = cfg.ttsCustomVoice || cfg.ttsVoice;
+  } else {
+    voiceSelect.value = DEFAULT_CONFIG.ttsVoice;
+    el(fieldIds.ttsCustomVoice).value = '';
+  }
   el(fieldIds.ttsSpeed).value = cfg.ttsSpeed;
   el(fieldIds.ttsPitch).value = cfg.ttsPitch;
+
   el(fieldIds.sttProvider).value = cfg.sttProvider;
   el(fieldIds.wakeWords).value = cfg.wakeWords;
   el(fieldIds.vadThreshold).value = cfg.vadThreshold;
   el(fieldIds.vadSilenceSec).value = cfg.vadSilenceSec;
-  el(fieldIds.groqKey).value = cfg.groqKey;
 
   syncContextStatusDisplay();
+  syncTtsCacheDisplay();
   syncConditionalSettingsFields();
 }
 
@@ -778,8 +742,16 @@ function readSettingsForm() {
     ? sanitizeFixedMemories([...draftFixedMemories, pendingMem])
     : sanitizeFixedMemories(draftFixedMemories);
 
+  const siliconflowRegion = el(fieldIds.siliconflowRegion).value;
+  const modelPreset = el(fieldIds.llmModelPreset).value;
+  const llmModel =
+    modelPreset === 'custom'
+      ? el(fieldIds.llmModel).value.trim() || getDefaultLlmModel(siliconflowRegion)
+      : modelPreset;
+
   return {
     name: el(fieldIds.name).value.trim() || DEFAULT_CONFIG.name,
+    personalityPreset: el(fieldIds.personalityPreset).value,
     modelPreset: el(fieldIds.modelPreset).value,
     customModelUrl: el(fieldIds.customModelUrl).value.trim(),
     theme: el(fieldIds.theme).value,
@@ -800,28 +772,19 @@ function readSettingsForm() {
     contextTurns: Number(el(fieldIds.contextTurns).value) || DEFAULT_CONFIG.contextTurns,
     persistContext: el(fieldIds.persistContext).checked,
     autoSummarize: el(fieldIds.autoSummarize).checked,
-    proxyUrl: el(fieldIds.proxyUrl).value.trim(),
-    proxyToken: el(fieldIds.proxyToken).value.trim(),
-    llmProvider: el(fieldIds.llmProvider).value,
-    llmModel: el(fieldIds.llmModel).value.trim(),
-    llmCustomUrl: el(fieldIds.llmCustomUrl).value.trim(),
+    siliconflowRegion,
+    llmModel,
     llmKey: el(fieldIds.llmKey).value.trim(),
     persona: el(fieldIds.persona).value.trim() || DEFAULT_CONFIG.persona,
     ttsProvider: el(fieldIds.ttsProvider).value,
     ttsVoice: el(fieldIds.ttsVoice).value,
     ttsCustomVoice: el(fieldIds.ttsCustomVoice).value.trim(),
-    ttsCustomUrl: el(fieldIds.ttsCustomUrl).value.trim(),
-    audioKey: el(fieldIds.audioKey).value.trim(),
-    azureKey: el(fieldIds.azureKey).value.trim(),
-    azureRegion: el(fieldIds.azureRegion).value.trim() || DEFAULT_CONFIG.azureRegion,
-    azureVoice: el(fieldIds.azureVoice).value,
     ttsSpeed: Number(el(fieldIds.ttsSpeed).value) || 1.08,
     ttsPitch: Number(el(fieldIds.ttsPitch).value) || 1.22,
     sttProvider: el(fieldIds.sttProvider).value,
     wakeWords: el(fieldIds.wakeWords).value.trim(),
     vadThreshold: Number(el(fieldIds.vadThreshold).value) || 0.035,
     vadSilenceSec: Number(el(fieldIds.vadSilenceSec).value) || 1.1,
-    groqKey: el(fieldIds.groqKey).value.trim(),
   };
 }
 
@@ -847,11 +810,16 @@ function closeSettingsModal(reason = 'cancel') {
   }
 }
 
-el('cfg-llm-provider').addEventListener('change', () => {
-  const p = el('cfg-llm-provider').value;
-  if (LLM_ENDPOINTS[p]) {
-    el('cfg-llm-model').value = LLM_ENDPOINTS[p].defaultModel;
-  }
+el('cfg-personality-preset').addEventListener('change', () => {
+  const preset = getPersonalityPreset(el('cfg-personality-preset').value);
+  el('cfg-persona').value = preset.persona;
+});
+
+el('cfg-siliconflow-region').addEventListener('change', () => {
+  const region = el('cfg-siliconflow-region').value;
+  const isCustom = el(fieldIds.llmModelPreset).value === 'custom';
+  const targetModel = isCustom ? el(fieldIds.llmModel).value.trim() : getDefaultLlmModel(region);
+  populateLlmModelSelect(region, targetModel);
   syncConditionalSettingsFields();
 });
 
@@ -860,6 +828,7 @@ for (const id of [
   'cfg-night-dim-enabled',
   'cfg-weather-enabled',
   'cfg-context-turns',
+  'cfg-llm-model-preset',
   'cfg-tts-provider',
   'cfg-tts-voice',
   'cfg-stt-provider',
@@ -893,6 +862,29 @@ btnLocateWeather.addEventListener('click', async () => {
   }
 });
 
+btnUploadClone.addEventListener('click', async () => {
+  const draft = readSettingsForm();
+  const file = cloneAudioFile.files?.[0];
+  btnUploadClone.disabled = true;
+  cloneStatusHint.textContent = '正在上传音频到硅基流动并生成音色 URI...';
+  try {
+    const result = await uploadSiliconFlowVoice({
+      file,
+      customName: cloneVoiceName.value,
+      text: cloneAudioText.value,
+      cfg: draft,
+    });
+    el(fieldIds.ttsVoice).value = 'custom';
+    el(fieldIds.ttsCustomVoice).value = result.uri;
+    syncConditionalSettingsFields();
+    cloneStatusHint.textContent = `克隆成功！已填入 ${result.uri.slice(0, 38)}...（可立即点下方试听）`;
+  } catch (err) {
+    cloneStatusHint.textContent = `${err.message || err}`;
+  } finally {
+    btnUploadClone.disabled = false;
+  }
+});
+
 btnAddMemory.addEventListener('click', addDraftMemory);
 
 newMemoryInput.addEventListener('keydown', (event) => {
@@ -906,6 +898,16 @@ newMemoryInput.addEventListener('keydown', (event) => {
 btnClearContext.addEventListener('click', () => {
   brain.clearContext();
   syncContextStatusDisplay();
+});
+
+btnClearTtsCache.addEventListener('click', async () => {
+  btnClearTtsCache.disabled = true;
+  try {
+    await audio.clearCache();
+    await syncTtsCacheDisplay();
+  } finally {
+    btnClearTtsCache.disabled = false;
+  }
 });
 
 btnCloseSettings.addEventListener('click', () => closeSettingsModal('cancel'));
@@ -926,15 +928,22 @@ btnTestTts.addEventListener('click', async () => {
   btnTestTts.disabled = true;
   btnTestTts.textContent = '🔊 正在试听...';
   try {
-    await audio.speak(
-      `${draft.masterName}你好呀！我是${draft.name}，今天也超级开心能陪着你，这个声音听起来可爱吗？`,
-      draft,
-      {
-        emotion: 'happy',
-        onMouth: (v) => stage.setMouthOpen(v),
-        ignoreMute: true,
-      }
-    );
+    const sampleText =
+      draft.personalityPreset === 'yandere'
+        ? `${draft.masterName}，我的眼睛从头到尾都只看着你一个人哦，这个声音…你喜欢吗？`
+        : draft.personalityPreset === 'tsundere'
+          ? `哼，${draft.masterName}听好了，我才不是特意为你调的声音呢，不过…听起来还行吧？`
+          : draft.personalityPreset === 'gentle'
+            ? `${draft.masterName}你好呀，我是${draft.name}，我会一直轻声陪在你身边的。`
+            : `${draft.masterName}你好呀！我是${draft.name}，今天也超级开心能陪着你，这个声音听起来可爱吗？`;
+    const sampleEmotion = draft.personalityPreset === 'yandere' ? 'jealous' : 'happy';
+    await audio.speak(sampleText, draft, {
+      emotion: sampleEmotion,
+      onMouth: (v) => stage.setMouthOpen(v),
+      onFallbackNotice: (notice) => showModeAlert(notice, 6000),
+      ignoreMute: true,
+      bypassCooldown: true,
+    });
   } finally {
     stage.setMouthOpen(0);
     btnTestTts.disabled = false;
@@ -958,6 +967,8 @@ settingsDialog.addEventListener('close', async () => {
   const wasListening = listener.isActive();
 
   config = saveConfig(readSettingsForm());
+  audio.resetCloudCooldown();
+  brain.resetCloudCooldown();
   applyAppearance(config);
   weather.updateConfig(config);
   listener.updateConfig(config);
