@@ -156,6 +156,50 @@ function pickBestChineseVoice() {
   return best;
 }
 
+export function listBrowserVoices() {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+  const raw = window.speechSynthesis.getVoices() || [];
+  const seen = new Set();
+  const items = [];
+  for (const v of raw) {
+    const uri = String(v.voiceURI || v.name || '').trim();
+    if (!uri || seen.has(uri)) continue;
+    seen.add(uri);
+    const name = String(v.name || uri).trim();
+    const lang = String(v.lang || '').trim();
+    const score = scoreChineseCuteVoice(v);
+    const isChinese =
+      lang.toLowerCase().startsWith('zh') || /chinese|mandarin|cantonese|普通话|中文|粤语/i.test(name);
+    const localTag = v.localService ? '本地' : '在线';
+    items.push({
+      uri,
+      name,
+      lang,
+      localService: Boolean(v.localService),
+      isChinese,
+      score,
+      label: `${name}${lang ? ` [${lang}]` : ''} · ${localTag}`,
+    });
+  }
+  items.sort((a, b) => {
+    if (a.isChinese !== b.isChinese) return a.isChinese ? -1 : 1;
+    if (a.isChinese && b.isChinese && a.score !== b.score) return b.score - a.score;
+    return a.name.localeCompare(b.name);
+  });
+  return items;
+}
+
+function resolveDinoBrowserVoice(preferredUri = '') {
+  if (!('speechSynthesis' in window)) return null;
+  const target = String(preferredUri || '').trim();
+  if (target) {
+    const voices = window.speechSynthesis.getVoices() || [];
+    const exact = voices.find((v) => v.voiceURI === target || v.name === target);
+    if (exact) return exact;
+  }
+  return pickBestChineseVoice();
+}
+
 export function buildSiliconFlowTtsSpec(text, cfg, emotion = 'normal') {
   const effectiveVoice =
     cfg.ttsVoice === 'custom'
@@ -196,12 +240,25 @@ export function createAudioEngine({ cache } = {}) {
   let speaking = false;
   let cloudTtsBlockedUntil = 0;
   let warmingFiller = false;
+  const voicesChangedListeners = new Set();
 
   if ('speechSynthesis' in window) {
     window.speechSynthesis.getVoices();
-    window.speechSynthesis.onvoiceschanged = () => {
-      window.speechSynthesis.getVoices();
+    const notifyVoices = () => {
+      const list = listBrowserVoices();
+      for (const cb of voicesChangedListeners) {
+        try {
+          cb(list);
+        } catch {
+          // Ignore listener errors
+        }
+      }
     };
+    if (typeof window.speechSynthesis.addEventListener === 'function') {
+      window.speechSynthesis.addEventListener('voiceschanged', notifyVoices);
+    } else {
+      window.speechSynthesis.onvoiceschanged = notifyVoices;
+    }
   }
 
   async function unlock() {
@@ -708,11 +765,11 @@ export function createAudioEngine({ cache } = {}) {
 
   /**
    * Instant zero-latency local pet voice for the Little Dinosaur sidekick.
-   * Uses a higher, brisk pitch/rate distinct from the main angel voice and does not move the angel's mouth.
+   * Supports user-selected browser voice URI, custom speed/pitch, and does not move the angel's mouth.
    */
-  function speakDinoLocal(rawText, { onStart, onEnd } = {}) {
+  function speakDinoLocal(rawText, { cfg = null, onStart, onEnd, ignoreMute = false } = {}) {
     const text = cleanTextForSpeech(rawText);
-    if (!text || muted) return Promise.resolve();
+    if (!text || (muted && !ignoreMute)) return Promise.resolve();
 
     return new Promise((resolve) => {
       if (!('speechSynthesis' in window)) {
@@ -725,13 +782,17 @@ export function createAudioEngine({ cache } = {}) {
       speaking = true;
       if (typeof onStart === 'function') onStart();
 
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = 'zh-CN';
-      utter.rate = 1.15;
-      utter.pitch = 1.48;
-      utter.volume = 1.0;
+      const rawSpeed = Number(cfg?.dinoSpeed);
+      const rawPitch = Number(cfg?.dinoPitch);
+      const speed = Number.isFinite(rawSpeed) ? Math.min(1.6, Math.max(0.7, rawSpeed)) : 1.15;
+      const pitch = Number.isFinite(rawPitch) ? Math.min(2.0, Math.max(0.7, rawPitch)) : 1.48;
 
-      const voice = pickBestChineseVoice();
+      const utter = new SpeechSynthesisUtterance(text);
+      const voice = resolveDinoBrowserVoice(cfg?.dinoVoiceUri);
+      utter.lang = voice?.lang || 'zh-CN';
+      utter.rate = speed;
+      utter.pitch = pitch;
+      utter.volume = 1.0;
       if (voice) utter.voice = voice;
 
       let settled = false;
@@ -758,7 +819,7 @@ export function createAudioEngine({ cache } = {}) {
       utter.onend = finish;
       utter.onerror = finish;
 
-      const estMs = Math.max(3200, text.length * 320 + 2200);
+      const estMs = Math.max(3200, Math.round((text.length * 360) / Math.max(0.7, speed)) + 2200);
       speechWatchdogId = setTimeout(finish, estMs);
 
       startBrowserUtteranceSafely(utter, () => settled || mySeq !== speakSeq);
@@ -1062,6 +1123,11 @@ export function createAudioEngine({ cache } = {}) {
     stop,
     createSpeechPipeline,
     warmOneFillerClip,
+    getBrowserVoices: () => listBrowserVoices(),
+    onVoicesChanged: (cb) => {
+      if (typeof cb === 'function') voicesChangedListeners.add(cb);
+      return () => voicesChangedListeners.delete(cb);
+    },
     getCacheStats: () => ttsCache.getStats(),
     clearCache: () => ttsCache.clear(),
     resetCloudCooldown: () => {

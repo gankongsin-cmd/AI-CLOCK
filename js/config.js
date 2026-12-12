@@ -137,6 +137,10 @@ export const DEFAULT_CONFIG = {
   ttsPitch: 1.22,
   fastFillerEnabled: true,
   dinoRelayEnabled: true,
+  dinoPopupEnabled: true,
+  dinoVoiceUri: '',
+  dinoSpeed: 1.15,
+  dinoPitch: 1.48,
 
   // Hands-free STT & Listen Trigger Modes
   sttProvider: 'webspeech', // webspeech | siliconflow (cn only)
@@ -221,6 +225,12 @@ function normalizeConfig(raw) {
   merged.ttsProvider = merged.ttsProvider === 'browser' ? 'browser' : 'siliconflow';
   merged.fastFillerEnabled = merged.fastFillerEnabled !== false;
   merged.dinoRelayEnabled = merged.dinoRelayEnabled !== false;
+  merged.dinoPopupEnabled = merged.dinoPopupEnabled !== false;
+  merged.dinoVoiceUri = String(merged.dinoVoiceUri || '').trim();
+  const dSpeed = Number(merged.dinoSpeed);
+  merged.dinoSpeed = Number.isFinite(dSpeed) ? Math.max(0.7, Math.min(1.6, Number(dSpeed.toFixed(2)))) : 1.15;
+  const dPitch = Number(merged.dinoPitch);
+  merged.dinoPitch = Number.isFinite(dPitch) ? Math.max(0.7, Math.min(2.0, Number(dPitch.toFixed(2)))) : 1.48;
   merged.sttProvider = merged.sttProvider === 'siliconflow' ? 'siliconflow' : 'webspeech';
   merged.listenMode = ['free', 'wake_hot', 'wake_strict'].includes(merged.listenMode)
     ? merged.listenMode

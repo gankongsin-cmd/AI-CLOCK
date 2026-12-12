@@ -877,6 +877,181 @@ html[data-night-mode="true"] .timer-chip {
 }
 
 /* ==========================================================================
+   Large Pop-Out Little Dinosaur Overlay (Compositor-only Pop-In & Fade-Out)
+   ========================================================================== */
+.dino-popup {
+  position: absolute;
+  left: 50%;
+  bottom: clamp(4px, 1.5dvh, 18px);
+  z-index: 15;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  pointer-events: none;
+  opacity: 1;
+  translate: -50% 0;
+  scale: 1;
+  transform-origin: center bottom;
+  transition:
+    display 0.42s,
+    opacity 0.42s ease-out,
+    translate 0.38s cubic-bezier(0.22, 1.24, 0.36, 1),
+    scale 0.38s cubic-bezier(0.22, 1.24, 0.36, 1);
+  /* Separate declaration after transition shorthand so older Chrome does not drop transitions */
+  transition-behavior: allow-discrete;
+}
+
+@starting-style {
+  .dino-popup {
+    opacity: 0;
+    translate: -50% 44px;
+    scale: 0.72;
+  }
+}
+
+.dino-popup:where([hidden], [data-closing]) {
+  opacity: 0;
+  translate: -50% 24px;
+  scale: 0.9;
+  transition-timing-function: ease-in;
+}
+
+.dino-popup[hidden] {
+  display: none;
+}
+
+.dino-popup-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.dino-svg {
+  width: clamp(230px, 58dvh, 420px);
+  height: auto;
+  display: block;
+  filter: drop-shadow(0 16px 28px rgba(6, 16, 20, 0.48));
+}
+
+html[data-low-power="true"] .dino-svg {
+  filter: none;
+}
+
+html[data-layout="phone"] .dino-popup {
+  left: 52%;
+  bottom: 2px;
+}
+
+html[data-layout="phone"] .dino-svg {
+  width: clamp(195px, 68dvh, 300px);
+}
+
+.dino-popup-badge {
+  margin-top: -12px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #dffef0;
+  border: 1px solid rgba(82, 232, 174, 0.45);
+  background: rgba(15, 29, 31, 0.88);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+}
+
+.dino-popup-badge[hidden] {
+  display: none;
+}
+
+.dino-figure {
+  transform-origin: 164px 276px;
+}
+
+.dino-tail {
+  transform-origin: 114px 206px;
+}
+
+.dino-arm-l {
+  transform-origin: 120px 200px;
+}
+
+.dino-arm-r {
+  transform-origin: 214px 198px;
+}
+
+.dino-mouth {
+  transform-origin: 176px 140px;
+  transform: scaleY(0.45);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dino-popup.is-speaking .dino-figure {
+    animation: dinoTalkBob 0.56s ease-in-out infinite;
+  }
+
+  .dino-popup.is-speaking .dino-mouth {
+    animation: dinoTalkMouth 0.24s ease-in-out infinite alternate;
+  }
+
+  .dino-popup.is-speaking .dino-tail {
+    animation: dinoTailWag 0.65s ease-in-out infinite;
+  }
+
+  .dino-popup.is-speaking .dino-arm-l {
+    animation: dinoArmWaveL 0.52s ease-in-out infinite;
+  }
+
+  .dino-popup.is-speaking .dino-arm-r {
+    animation: dinoArmWaveR 0.52s ease-in-out infinite;
+  }
+}
+
+@keyframes dinoTalkBob {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(-7px) scaleY(1.022); }
+}
+
+@keyframes dinoTalkMouth {
+  0% { transform: scaleY(0.32); }
+  100% { transform: scaleY(1.04); }
+}
+
+@keyframes dinoTailWag {
+  0%, 100% { transform: rotate(-4deg); }
+  50% { transform: rotate(9deg); }
+}
+
+@keyframes dinoArmWaveL {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(11deg); }
+}
+
+@keyframes dinoArmWaveR {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-12deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dino-popup {
+    translate: -50% 0;
+    scale: 1;
+    transition-duration: 0.14s;
+  }
+
+  @starting-style {
+    .dino-popup {
+      translate: -50% 0;
+      scale: 1;
+    }
+  }
+
+  .dino-popup:where([hidden], [data-closing]) {
+    translate: -50% 0;
+    scale: 1;
+  }
+}
+
+/* ==========================================================================
    Night Auto-Dim Mode (bedside low-glare palette + GPU-light scrim)
    ========================================================================== */
 .night-scrim {
@@ -1279,7 +1454,8 @@ html[data-low-power="false"] dialog::backdrop {
   align-items: center;
 }
 
-.memory-add-row input {
+.memory-add-row input,
+.memory-add-row select {
   flex: 1;
   min-width: 0;
 }
@@ -1320,6 +1496,33 @@ html[data-low-power="false"] dialog::backdrop {
   border: none;
   border-top: 1px dashed var(--border);
   margin: 14px 0 12px;
+}
+
+.dino-settings-box {
+  margin-top: 12px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid rgba(72, 216, 158, 0.28);
+  background: rgba(72, 216, 158, 0.06);
+}
+
+.dino-settings-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #6ee7b7;
+  margin-bottom: 8px;
+}
+
+html[data-theme="daylight"] .dino-settings-title {
+  color: #16845c;
+}
+
+.dino-test-actions {
+  margin-top: 10px;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .clone-box {

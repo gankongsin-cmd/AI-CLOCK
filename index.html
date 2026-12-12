@@ -11,7 +11,7 @@
   <title>Airi Clock · 桌面萌妹语音时钟</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./css/style.css?v=20261211j">
+  <link rel="stylesheet" href="./css/style.css?v=20261211k">
 </head>
 <body>
   <div id="app" class="desk-shell">
@@ -209,6 +209,134 @@
         <div id="avatar-loading" class="avatar-loading">正在加载 Live2D 角色...</div>
         <div id="emotion-badge" class="emotion-badge">🌸 待机中</div>
       </section>
+
+      <!-- Large Pop-Out Little Dinosaur Sidekick Stage (0 footprint when hidden, fades out smoothly) -->
+      <div id="dino-popup" class="dino-popup" hidden aria-hidden="true">
+        <div class="dino-popup-card">
+          <svg viewBox="0 0 320 320" class="dino-svg" role="img" aria-label="小恐龙语音助手立绘">
+            <defs>
+              <radialGradient id="dinoAura" cx="50%" cy="56%" r="48%">
+                <stop offset="0%" stop-color="rgba(82, 232, 174, 0.34)"/>
+                <stop offset="68%" stop-color="rgba(82, 232, 174, 0.08)"/>
+                <stop offset="100%" stop-color="rgba(82, 232, 174, 0)"/>
+              </radialGradient>
+              <linearGradient id="dinoBodyGrad" x1="25%" y1="10%" x2="78%" y2="95%">
+                <stop offset="0%" stop-color="#8cf5c8"/>
+                <stop offset="52%" stop-color="#48d89e"/>
+                <stop offset="100%" stop-color="#22b37c"/>
+              </linearGradient>
+              <linearGradient id="dinoHeadGrad" x1="30%" y1="5%" x2="72%" y2="95%">
+                <stop offset="0%" stop-color="#9cfad1"/>
+                <stop offset="55%" stop-color="#52dea5"/>
+                <stop offset="100%" stop-color="#2ac289"/>
+              </linearGradient>
+              <linearGradient id="dinoBellyGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+                <stop offset="0%" stop-color="#fffbe6"/>
+                <stop offset="100%" stop-color="#f7e9a8"/>
+              </linearGradient>
+              <linearGradient id="dinoSpikeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#ffb88c"/>
+                <stop offset="100%" stop-color="#ff7d78"/>
+              </linearGradient>
+            </defs>
+
+            <!-- Soft stage aura & ground shadow -->
+            <circle cx="164" cy="176" r="142" fill="url(#dinoAura)"/>
+            <ellipse cx="164" cy="296" rx="88" ry="13" fill="rgba(8, 18, 22, 0.42)"/>
+
+            <g class="dino-figure">
+              <!-- Wagging Chibi Tail -->
+              <g class="dino-tail">
+                <path d="M116 226 C72 228 40 206 30 176 C26 164 42 158 50 168 C62 184 82 192 118 190 Z" fill="url(#dinoBodyGrad)" stroke="#1b8e64" stroke-width="3.2" stroke-linejoin="round"/>
+                <!-- Tail Spikes -->
+                <path d="M56 172 C52 158 66 154 72 168 Z" fill="url(#dinoSpikeGrad)" stroke="#d95f5b" stroke-width="2.2" stroke-linejoin="round"/>
+                <path d="M78 184 C78 168 94 166 98 182 Z" fill="url(#dinoSpikeGrad)" stroke="#d95f5b" stroke-width="2.2" stroke-linejoin="round"/>
+              </g>
+
+              <!-- Head & Back Dorsal Spikes -->
+              <path d="M138 42 C134 22 156 18 162 38 Z" fill="url(#dinoSpikeGrad)" stroke="#d95f5b" stroke-width="2.6" stroke-linejoin="round"/>
+              <path d="M112 58 C100 40 120 30 132 48 Z" fill="url(#dinoSpikeGrad)" stroke="#d95f5b" stroke-width="2.6" stroke-linejoin="round"/>
+              <path d="M92 86 C76 74 90 58 106 72 Z" fill="url(#dinoSpikeGrad)" stroke="#d95f5b" stroke-width="2.6" stroke-linejoin="round"/>
+              <path d="M94 134 C76 130 82 110 100 118 Z" fill="url(#dinoSpikeGrad)" stroke="#d95f5b" stroke-width="2.5" stroke-linejoin="round"/>
+
+              <!-- Back Leg (left) -->
+              <g>
+                <rect x="116" y="246" width="38" height="44" rx="19" fill="#2ebd86" stroke="#1b8e64" stroke-width="3.2"/>
+                <ellipse cx="126" cy="286" rx="6" ry="4.5" fill="#fff7d6"/>
+                <ellipse cx="137" cy="287" rx="6" ry="4.5" fill="#fff7d6"/>
+              </g>
+
+              <!-- Plump Chibi Torso -->
+              <path d="M104 176 C94 224 112 272 168 272 C220 272 238 228 226 176 C218 144 114 144 104 176 Z" fill="url(#dinoBodyGrad)" stroke="#1b8e64" stroke-width="3.4" stroke-linejoin="round"/>
+
+              <!-- Cream Belly + Cute Stripes -->
+              <ellipse cx="176" cy="222" rx="44" ry="42" fill="url(#dinoBellyGrad)"/>
+              <path d="M144 206 Q176 216 208 206" fill="none" stroke="#e9d488" stroke-width="3" stroke-linecap="round"/>
+              <path d="M140 226 Q176 236 212 226" fill="none" stroke="#e9d488" stroke-width="3" stroke-linecap="round"/>
+              <path d="M148 245 Q176 253 204 245" fill="none" stroke="#e9d488" stroke-width="3" stroke-linecap="round"/>
+
+              <!-- Front Leg (right) -->
+              <g>
+                <rect x="174" y="248" width="40" height="44" rx="20" fill="url(#dinoBodyGrad)" stroke="#1b8e64" stroke-width="3.2"/>
+                <ellipse cx="187" cy="288" rx="6.2" ry="4.5" fill="#fff7d6"/>
+                <ellipse cx="199" cy="288" rx="6.2" ry="4.5" fill="#fff7d6"/>
+              </g>
+
+              <!-- Cute Stubby Arms -->
+              <g class="dino-arm-l">
+                <path d="M118 192 C96 196 86 212 96 222 C104 230 120 222 128 208 Z" fill="url(#dinoBodyGrad)" stroke="#1b8e64" stroke-width="3.2" stroke-linejoin="round"/>
+              </g>
+              <g class="dino-arm-r">
+                <path d="M214 190 C236 184 252 198 244 212 C238 222 220 218 210 206 Z" fill="url(#dinoBodyGrad)" stroke="#1b8e64" stroke-width="3.2" stroke-linejoin="round"/>
+              </g>
+
+              <!-- Big Expressive Chibi Head -->
+              <g class="dino-head">
+                <path d="M88 122 C84 68 122 36 176 36 C234 36 266 72 262 122 C258 164 226 186 174 186 C118 186 92 162 88 122 Z" fill="url(#dinoHeadGrad)" stroke="#1b8e64" stroke-width="3.6" stroke-linejoin="round"/>
+
+                <!-- Soft Top Forehead Highlight -->
+                <ellipse cx="164" cy="58" rx="44" ry="13" fill="rgba(255, 255, 255, 0.32)"/>
+
+                <!-- Tiny Cute Nostrils -->
+                <ellipse cx="168" cy="118" rx="3" ry="2.1" fill="#1e7d5a"/>
+                <ellipse cx="188" cy="118" rx="3" ry="2.1" fill="#1e7d5a"/>
+
+                <!-- Sparkling Anime Eyes -->
+                <g class="dino-eyes">
+                  <!-- Left Eye -->
+                  <ellipse cx="132" cy="108" rx="15" ry="17.5" fill="#1a2c2b"/>
+                  <ellipse cx="132" cy="115" rx="9" ry="7" fill="#349a7c" opacity="0.65"/>
+                  <circle cx="126.5" cy="100.5" r="5.6" fill="#ffffff"/>
+                  <circle cx="138" cy="113" r="2.7" fill="#ffffff"/>
+                  <path d="M116 88 Q132 80 146 88" fill="none" stroke="#1b7b59" stroke-width="3.2" stroke-linecap="round"/>
+
+                  <!-- Right Eye -->
+                  <ellipse cx="216" cy="108" rx="15" ry="17.5" fill="#1a2c2b"/>
+                  <ellipse cx="216" cy="115" rx="9" ry="7" fill="#349a7c" opacity="0.65"/>
+                  <circle cx="210.5" cy="100.5" r="5.6" fill="#ffffff"/>
+                  <circle cx="222" cy="113" r="2.7" fill="#ffffff"/>
+                  <path d="M202 88 Q216 80 232 88" fill="none" stroke="#1b7b59" stroke-width="3.2" stroke-linecap="round"/>
+                </g>
+
+                <!-- Rosy Cheeks -->
+                <ellipse cx="110" cy="134" rx="15" ry="8.5" fill="#ff8fab" opacity="0.58"/>
+                <ellipse cx="238" cy="134" rx="15" ry="8.5" fill="#ff8fab" opacity="0.58"/>
+
+                <!-- Expressive Animated Mouth (opens cheerfully while speaking!) -->
+                <g class="dino-mouth">
+                  <path d="M148 136 Q176 146 204 136 C206 160 192 172 176 172 C160 172 146 160 148 136 Z" fill="#c9425d" stroke="#1b7b59" stroke-width="3" stroke-linejoin="round"/>
+                  <!-- Pink Tongue -->
+                  <ellipse cx="176" cy="162" rx="16" ry="8" fill="#ff85a1"/>
+                  <!-- Cute Little White Baby Fang -->
+                  <path d="M158 138 L164 149 L170 140 Z" fill="#ffffff"/>
+                  <path d="M188 139 L193 148 L198 138 Z" fill="#ffffff"/>
+                </g>
+              </g>
+            </g>
+          </svg>
+          <div id="dino-popup-badge" class="dino-popup-badge" hidden>🦖 小恐龙</div>
+        </div>
+      </div>
     </main>
 
     <!-- Soft Night Auto-Dim Scrim (GPU-light, stays below wake overlay & settings dialog) -->
@@ -503,8 +631,39 @@
             </label>
             <label class="field checkbox-field" id="cfg-dino-relay-wrap">
               <input id="cfg-dino-relay" type="checkbox">
-              <span><strong>小恐龙纯语音接力助手</strong>（问时间/日期/天气/电量时由小恐龙 0 延迟播报，爱莉无缝接话，无额外画面负担）</span>
+              <span><strong>小恐龙速答接力助手</strong>（问时间/日期/天气/电量时由小恐龙 0 延迟播报，爱莉无缝接话）</span>
             </label>
+          </div>
+
+          <!-- Little Dinosaur Custom Voice & Pop-Out Settings -->
+          <div id="cfg-dino-settings-wrap" class="dino-settings-box">
+            <div class="dino-settings-title">🦖 小恐龙立绘与浏览器音色自定义</div>
+            <div class="field-grid">
+              <label class="field checkbox-field">
+                <input id="cfg-dino-popup" type="checkbox">
+                <span><strong>小恐龙登场时弹出大立绘</strong>（播报时从桌面弹出，说完自动淡出消失）</span>
+              </label>
+              <div class="field field-full">
+                <span>小恐龙音色（自动检测本机浏览器内置音色）</span>
+                <div class="memory-add-row">
+                  <select id="cfg-dino-voice"></select>
+                  <button type="button" id="btn-refresh-dino-voices" class="secondary-btn small-btn">🔄 重新检测</button>
+                </div>
+                <span id="dino-voice-hint" class="field-hint"></span>
+              </div>
+              <label class="field">
+                <span>小恐龙语速（<output id="out-dino-speed">1.15</output>x）</span>
+                <input id="cfg-dino-speed" type="range" min="0.7" max="1.6" step="0.05">
+              </label>
+              <label class="field">
+                <span>小恐龙音调可爱度（<output id="out-dino-pitch">1.48</output>）</span>
+                <input id="cfg-dino-pitch" type="range" min="0.7" max="2.0" step="0.05">
+              </label>
+            </div>
+            <div class="dino-test-actions">
+              <button type="button" id="btn-preview-dino" class="secondary-btn small-btn">👀 桌面预览大立绘登场</button>
+              <button type="button" id="btn-test-dino" class="secondary-btn small-btn">🦖 试听小恐龙语音</button>
+            </div>
           </div>
 
           <!-- One-click CosyVoice2 Voice Cloning -->
@@ -604,6 +763,6 @@
     crossorigin="anonymous"
     defer
   ></script>
-  <script type="module" src="./js/app.js?v=20261211j"></script>
+  <script type="module" src="./js/app.js?v=20261211k"></script>
 </body>
 </html>

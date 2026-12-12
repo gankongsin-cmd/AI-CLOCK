@@ -22,6 +22,7 @@ import { createBrainController } from './brain.js';
 import { createWeatherController, geocodeCity } from './weather.js';
 import { getPersonalityPreset } from './personalities.js';
 import { detectDinoRelayTask, getAllPersonalityDinoCallouts } from './dino.js';
+import { createDinoStage } from './dino-stage.js';
 import { createTimerController, formatDurationChinese, parseTimerCommand } from './timer.js';
 import { createAlarmController, formatAlarmSpokenPhrase, parseAlarmCommand } from './alarm.js';
 
@@ -77,6 +78,10 @@ const btnCloseSettings = document.getElementById('btn-close-settings');
 const btnCancelSettings = document.getElementById('btn-cancel-settings');
 const btnResetSettings = document.getElementById('btn-reset-settings');
 const btnTestTts = document.getElementById('btn-test-tts');
+const btnRefreshDinoVoices = document.getElementById('btn-refresh-dino-voices');
+const dinoVoiceHint = document.getElementById('dino-voice-hint');
+const btnTestDino = document.getElementById('btn-test-dino');
+const btnPreviewDino = document.getElementById('btn-preview-dino');
 const ttsCacheMeta = document.getElementById('tts-cache-meta');
 const btnClearTtsCache = document.getElementById('btn-clear-tts-cache');
 const btnLocateWeather = document.getElementById('btn-locate-weather');
@@ -102,6 +107,7 @@ const clock = createClockController(config.timeFormat, {
 });
 const weather = createWeatherController();
 const audio = createAudioEngine();
+const dinoStage = createDinoStage();
 const brain = createBrainController(config);
 const timer = createTimerController({
   onExpire: (expired) => handleTimerExpired(expired),
@@ -540,10 +546,34 @@ function handleCommandModeExit(reason) {
   }
 }
 
+async function speakDinoWithStage(
+  text,
+  { cfg = config, badge = '🦖 小恐龙', ignoreMute = false, forcePopup = false, minVisibleMs = 0 } = {}
+) {
+  const showVisual = forcePopup || cfg?.dinoPopupEnabled !== false;
+  if (showVisual && (!audio.isMuted() || ignoreMute || forcePopup)) {
+    dinoStage.show({ badgeText: badge, speaking: true });
+  }
+  const startedAt = Date.now();
+  try {
+    await audio.speakDinoLocal(text, { cfg, ignoreMute });
+    if (minVisibleMs > 0) {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < minVisibleMs) {
+        await new Promise((r) => setTimeout(r, minVisibleMs - elapsed));
+      }
+    }
+  } finally {
+    if (showVisual) {
+      dinoStage.hide({ delayMs: 260 });
+    }
+  }
+}
+
 // Fast zero-wait Command Mode confirmation:
 // Plays Angel's cached CosyVoice2 "已经完成啦！" (<15ms once cached) + instant local detail,
 // instead of waiting 2-5s for cloud synthesis of a dynamic timestamp string.
-async function speakFastCommandConfirmation({ angelAck, detailSpeech, fullSpeech }) {
+async function speakFastCommandConfirmation({ angelAck, detailSpeech, fullSpeech, dinoBadge = '🦖 小恐龙收到' }) {
   let warmTarget = null;
   if (config.dinoRelayEnabled && angelAck && detailSpeech) {
     const res = await audio.speakCalloutInstant(angelAck, config, {
@@ -554,7 +584,7 @@ async function speakFastCommandConfirmation({ angelAck, detailSpeech, fullSpeech
       warmTarget = { emotion: 'happy', text: angelAck };
     }
     stage.setMouthOpen(0);
-    await audio.speakDinoLocal(detailSpeech);
+    await speakDinoWithStage(detailSpeech, { badge: dinoBadge });
   } else {
     await audio.speak(fullSpeech, config, {
       emotion: 'happy',
@@ -623,9 +653,9 @@ async function handleCommandInput(cmdText) {
       revealTopBar();
 
       if (angelAck) {
-        warmTarget = await speakFastCommandConfirmation({ angelAck, detailSpeech, fullSpeech });
+        warmTarget = await speakFastCommandConfirmation({ angelAck, detailSpeech, fullSpeech, dinoBadge: badge });
       } else if (config.dinoRelayEnabled && detailSpeech) {
-        await audio.speakDinoLocal(detailSpeech);
+        await speakDinoWithStage(detailSpeech, { badge });
       } else {
         await audio.speak(fullSpeech, config, {
           emotion: 'happy',
@@ -756,13 +786,13 @@ async function handleAlarmTriggered(triggered) {
       return;
     }
 
-    // 2) Little Dinosaur instant local time report
+    // 2) Little Dinosaur instant local time report (with large pop-out!)
     stage.setEmotion('happy', 7000, '🦖 小恐龙报时');
     setVisualState('speaking', `🦖 小恐龙报时 · ${timePhrase}`);
     const dinoAlertText = label
       ? `嗷呜！闹钟响啦！报告${master}，现在是${timePhrase}，该${label}啦！`
       : `嗷呜！闹钟响啦！报告${master}，现在是${timePhrase}！`;
-    await audio.speakDinoLocal(dinoAlertText);
+    await speakDinoWithStage(dinoAlertText, { badge: '🦖 小恐龙报时' });
     if (audio.isMuted()) {
       followUpPipeline.abort();
       return;
@@ -846,9 +876,9 @@ async function handleTimerCommand(cmd, { fromCommandMode = false } = {}) {
     revealTopBar();
 
     if (angelAck) {
-      warmTarget = await speakFastCommandConfirmation({ angelAck, detailSpeech, fullSpeech });
+      warmTarget = await speakFastCommandConfirmation({ angelAck, detailSpeech, fullSpeech, dinoBadge: badge });
     } else if (config.dinoRelayEnabled && detailSpeech) {
-      await audio.speakDinoLocal(detailSpeech);
+      await speakDinoWithStage(detailSpeech, { badge });
     } else {
       await audio.speak(fullSpeech, config, {
         emotion: 'happy',
@@ -890,7 +920,7 @@ async function handleTimerExpired(expired) {
       await audio.playChime('timer');
       if (audio.isMuted()) return;
       if (config.dinoRelayEnabled) {
-        await audio.speakDinoLocal(alertSpeech);
+        await speakDinoWithStage(alertSpeech, { badge: `🦖 ${expired?.label || '时间到啦'}！` });
       } else {
         await audio.speak(alertSpeech, config, {
           emotion: 'happy',
@@ -936,7 +966,7 @@ async function maybeTriggerHourlyChime(now = new Date()) {
     if (audio.isMuted()) return;
 
     if (config.dinoRelayEnabled) {
-      await audio.speakDinoLocal(`嗷呜！整点报时，现在是${hourPhrase}！`);
+      await speakDinoWithStage(`嗷呜！整点报时，现在是${hourPhrase}！`, { badge: `🦖 ${hourPhrase}` });
       if (audio.isMuted()) return;
       await new Promise((r) => setTimeout(r, 120));
     }
@@ -1018,11 +1048,11 @@ async function handleUserUtterance(userText) {
         calloutWarmTarget = { emotion: dinoTask.calloutEmotion, text: dinoTask.calloutText };
       }
 
-      // 3) Foreground Phase B: Little Dinosaur reports accurately with 0ms local pet voice
+      // 3) Foreground Phase B: Little Dinosaur pops out and reports accurately with 0ms local pet voice
       stage.setMouthOpen(0);
       stage.setEmotion('happy', 6500, dinoTask.badge);
       setVisualState('speaking', `${dinoTask.badge}...`);
-      await audio.speakDinoLocal(dinoTask.dinoSpeech);
+      await speakDinoWithStage(dinoTask.dinoSpeech, { badge: dinoTask.badge });
 
       // Brief natural handoff breath before Angel's pre-synthesized voice jumps in
       await new Promise((r) => setTimeout(r, 120));
@@ -1260,6 +1290,9 @@ btnHandsfree.addEventListener('click', async () => {
 btnMute.addEventListener('click', () => {
   const nextMuted = !audio.isMuted();
   audio.setMuted(nextMuted, (v) => stage.setMouthOpen(v));
+  if (nextMuted) {
+    dinoStage.hideImmediate();
+  }
   btnMute.setAttribute('aria-pressed', String(nextMuted));
   btnMute.querySelector('.btn-icon').textContent = nextMuted ? '🔇' : '🔊';
   btnMute.querySelector('.btn-label').textContent = nextMuted ? '已静音' : '语音';
@@ -1341,6 +1374,10 @@ const fieldIds = {
   ttsPitch: 'cfg-tts-pitch',
   fastFillerEnabled: 'cfg-fast-filler',
   dinoRelayEnabled: 'cfg-dino-relay',
+  dinoPopupEnabled: 'cfg-dino-popup',
+  dinoVoiceUri: 'cfg-dino-voice',
+  dinoSpeed: 'cfg-dino-speed',
+  dinoPitch: 'cfg-dino-pitch',
   sttProvider: 'cfg-stt-provider',
   listenMode: 'cfg-listen-mode',
   hotStandbySec: 'cfg-hot-standby-sec',
@@ -1439,6 +1476,64 @@ async function syncTtsCacheDisplay() {
   }
 }
 
+function populateDinoVoiceSelect(selectedUri = '') {
+  const selectEl = el(fieldIds.dinoVoiceUri);
+  if (!selectEl) return;
+
+  const voices = audio.getBrowserVoices();
+  const zhVoices = voices.filter((v) => v.isChinese);
+  const otherVoices = voices.filter((v) => !v.isChinese);
+  const target = String(selectedUri || '').trim();
+
+  selectEl.textContent = '';
+
+  const autoOpt = document.createElement('option');
+  autoOpt.value = '';
+  autoOpt.textContent = '自动选择（推荐 · 优先可爱中文音色）';
+  selectEl.appendChild(autoOpt);
+
+  if (zhVoices.length > 0) {
+    const zhGroup = document.createElement('optgroup');
+    zhGroup.label = `中文音色（${zhVoices.length} 个 · 推荐）`;
+    for (const v of zhVoices) {
+      const opt = document.createElement('option');
+      opt.value = v.uri;
+      opt.textContent = v.label;
+      zhGroup.appendChild(opt);
+    }
+    selectEl.appendChild(zhGroup);
+  }
+
+  if (otherVoices.length > 0) {
+    const otherGroup = document.createElement('optgroup');
+    otherGroup.label = `其他浏览器内置音色（${otherVoices.length} 个）`;
+    for (const v of otherVoices) {
+      const opt = document.createElement('option');
+      opt.value = v.uri;
+      opt.textContent = v.label;
+      otherGroup.appendChild(opt);
+    }
+    selectEl.appendChild(otherGroup);
+  }
+
+  if (target && !voices.some((v) => v.uri === target || v.name === target)) {
+    const savedOpt = document.createElement('option');
+    savedOpt.value = target;
+    savedOpt.textContent = `${target}（已保存 · 等待本机加载）`;
+    selectEl.appendChild(savedOpt);
+  }
+
+  selectEl.value = target;
+
+  if (dinoVoiceHint) {
+    if (voices.length > 0) {
+      dinoVoiceHint.textContent = `已检测到 ${zhVoices.length} 个中文音色（本机浏览器共 ${voices.length} 个可用音色）`;
+    } else {
+      dinoVoiceHint.textContent = '暂未检测到浏览器内置音色，可点击「重新检测」或确认系统语音引擎已启用';
+    }
+  }
+}
+
 function syncConditionalSettingsFields() {
   el('cfg-custom-model-wrap').hidden = el('cfg-model-preset').value !== 'custom';
   const nightDisabled = !el('cfg-night-dim-enabled').checked;
@@ -1474,6 +1569,8 @@ function syncConditionalSettingsFields() {
   el('out-context-turns').textContent = String(el('cfg-context-turns').value);
   el('out-tts-speed').textContent = Number(el('cfg-tts-speed').value).toFixed(2);
   el('out-tts-pitch').textContent = Number(el('cfg-tts-pitch').value).toFixed(2);
+  el('out-dino-speed').textContent = Number(el('cfg-dino-speed').value).toFixed(2);
+  el('out-dino-pitch').textContent = Number(el('cfg-dino-pitch').value).toFixed(2);
   el('out-hot-standby').textContent = String(el('cfg-hot-standby-sec').value);
   el('out-vad-threshold').textContent = Number(el('cfg-vad-threshold').value).toFixed(3);
   el('out-vad-silence').textContent = Number(el('cfg-vad-silence').value).toFixed(1);
@@ -1535,6 +1632,10 @@ function populateSettingsForm(cfg) {
   el(fieldIds.ttsPitch).value = cfg.ttsPitch;
   el(fieldIds.fastFillerEnabled).checked = cfg.fastFillerEnabled !== false;
   el(fieldIds.dinoRelayEnabled).checked = cfg.dinoRelayEnabled !== false;
+  el(fieldIds.dinoPopupEnabled).checked = cfg.dinoPopupEnabled !== false;
+  populateDinoVoiceSelect(cfg.dinoVoiceUri || '');
+  el(fieldIds.dinoSpeed).value = cfg.dinoSpeed ?? 1.15;
+  el(fieldIds.dinoPitch).value = cfg.dinoPitch ?? 1.48;
 
   el(fieldIds.sttProvider).value = cfg.sttProvider;
   el(fieldIds.listenMode).value = cfg.listenMode || 'free';
@@ -1603,6 +1704,10 @@ function readSettingsForm() {
     ttsPitch: Number(el(fieldIds.ttsPitch).value) || 1.22,
     fastFillerEnabled: el(fieldIds.fastFillerEnabled).checked,
     dinoRelayEnabled: el(fieldIds.dinoRelayEnabled).checked,
+    dinoPopupEnabled: el(fieldIds.dinoPopupEnabled).checked,
+    dinoVoiceUri: el(fieldIds.dinoVoiceUri).value.trim(),
+    dinoSpeed: Number(el(fieldIds.dinoSpeed).value) || 1.15,
+    dinoPitch: Number(el(fieldIds.dinoPitch).value) || 1.48,
     sttProvider: el(fieldIds.sttProvider).value,
     listenMode: el(fieldIds.listenMode).value,
     hotStandbySec: Number(el(fieldIds.hotStandbySec).value) || 25,
@@ -1612,13 +1717,15 @@ function readSettingsForm() {
   };
 }
 
-function openSettingsModal() {
+function openSettingsModal({ preserveDraft = false } = {}) {
   if (topBarHideTimer) {
     clearTimeout(topBarHideTimer);
     topBarHideTimer = null;
   }
   topBar.classList.remove('is-hidden');
-  populateSettingsForm(config);
+  if (!preserveDraft) {
+    populateSettingsForm(config);
+  }
   if (typeof settingsDialog.showModal === 'function') {
     if (!settingsDialog.open) settingsDialog.showModal();
   } else {
@@ -1670,6 +1777,8 @@ for (const id of [
   'cfg-hot-standby-sec',
   'cfg-tts-speed',
   'cfg-tts-pitch',
+  'cfg-dino-speed',
+  'cfg-dino-pitch',
   'cfg-vad-threshold',
   'cfg-vad-silence',
 ]) {
@@ -1752,6 +1861,72 @@ btnCancelSettings.addEventListener('click', () => closeSettingsModal('cancel'));
 // Reset only form fields; do not wipe localStorage until user confirms Save
 btnResetSettings.addEventListener('click', () => {
   populateSettingsForm(DEFAULT_CONFIG);
+});
+
+btnRefreshDinoVoices.addEventListener('click', () => {
+  if ('speechSynthesis' in window) {
+    window.speechSynthesis.getVoices();
+  }
+  populateDinoVoiceSelect(el(fieldIds.dinoVoiceUri).value);
+});
+
+audio.onVoicesChanged(() => {
+  if (settingsDialog.open) {
+    populateDinoVoiceSelect(el(fieldIds.dinoVoiceUri).value);
+  }
+});
+
+btnTestDino.addEventListener('click', async () => {
+  const draft = readSettingsForm();
+  await audio.unlock();
+  const wasActiveAndUnpaused = listener.isActive() && !listener.isPaused();
+  if (wasActiveAndUnpaused) {
+    listener.setPaused(true);
+  }
+  btnTestDino.disabled = true;
+  btnTestDino.textContent = '🦖 正在试听...';
+  try {
+    const sample = `嗷呜！报告${draft.masterName || '主人'}，我是你的极速小恐龙助手，这个声音和语速你喜欢吗？`;
+    await audio.speakDinoLocal(sample, { cfg: draft, ignoreMute: true });
+  } finally {
+    btnTestDino.disabled = false;
+    btnTestDino.textContent = '🦖 试听小恐龙语音';
+    if (wasActiveAndUnpaused && !busy) {
+      listener.setPaused(false);
+    }
+  }
+});
+
+btnPreviewDino.addEventListener('click', async () => {
+  const draft = readSettingsForm();
+  await audio.unlock();
+  const wasActiveAndUnpaused = listener.isActive() && !listener.isPaused();
+  if (wasActiveAndUnpaused) {
+    listener.setPaused(true);
+  }
+  const hadWakeOverlay = !wakeOverlay.hidden;
+  if (hadWakeOverlay) wakeOverlay.hidden = true;
+  closeSettingsModal('preview');
+  await new Promise((r) => setTimeout(r, 150));
+
+  try {
+    const sample = `嗷呜！报告${draft.masterName || '主人'}，小恐龙大立绘闪亮登场啦！`;
+    await speakDinoWithStage(sample, {
+      cfg: draft,
+      badge: '🦖 小恐龙登场预览',
+      ignoreMute: true,
+      forcePopup: true,
+      minVisibleMs: 1900,
+    });
+    // Wait for fade-out transition to complete cleanly before returning to Settings
+    await new Promise((r) => setTimeout(r, 760));
+  } finally {
+    if (hadWakeOverlay) wakeOverlay.hidden = false;
+    openSettingsModal({ preserveDraft: true });
+    if (wasActiveAndUnpaused && !busy) {
+      listener.setPaused(false);
+    }
+  }
 });
 
 btnTestTts.addEventListener('click', async () => {
