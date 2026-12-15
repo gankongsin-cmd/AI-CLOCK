@@ -96,6 +96,7 @@ export const DEFAULT_CONFIG = {
   customModelUrl: '',
   theme: 'midnight',
   layoutMode: 'auto', // 'auto' | 'tablet' | 'phone'
+  waifuOnlyMode: false,
   timeFormat: '12h', // '12h' | '24h'
   lowPower: true,
   nightDimEnabled: true,
@@ -192,6 +193,7 @@ function normalizeConfig(raw) {
     : 'genki';
   merged.siliconflowRegion = merged.siliconflowRegion === 'cn' ? 'cn' : 'intl';
   merged.layoutMode = ['auto', 'tablet', 'phone'].includes(merged.layoutMode) ? merged.layoutMode : 'auto';
+  merged.waifuOnlyMode = Boolean(merged.waifuOnlyMode);
   merged.timeFormat = merged.timeFormat === '24h' ? '24h' : '12h';
   merged.nightDimEnabled = merged.nightDimEnabled !== false;
   merged.nightMuteMic = merged.nightMuteMic !== false;

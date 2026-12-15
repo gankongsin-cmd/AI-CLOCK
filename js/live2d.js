@@ -330,14 +330,18 @@ export function createLive2DStage({ onTap } = {}) {
     const origW = Math.max(1, baseModelWidth);
     const origH = Math.max(1, baseModelHeight);
     const preset = MODEL_PRESETS[activePresetKey] || { scaleBoost: 1.25, yRatio: 0.06 };
+    const waifuOnly = document.documentElement.dataset.waifuOnly === 'true';
 
-    const scaleByH = (height / origH) * preset.scaleBoost;
+    const boost = waifuOnly ? preset.scaleBoost * 1.06 : preset.scaleBoost;
+    const scaleByH = (height / origH) * boost;
     const scaleByW = (width / origW) * 1.45;
     const scale = Math.min(scaleByH, scaleByW);
 
     currentModel.anchor.set(0.5, 0.08);
     currentModel.scale.set(scale);
-    currentModel.position.set(width * 0.52, height * preset.yRatio);
+    const xRatio = waifuOnly ? 0.5 : 0.52;
+    const yRatio = waifuOnly ? Math.max(0.02, preset.yRatio - 0.02) : preset.yRatio;
+    currentModel.position.set(width * xRatio, height * yRatio);
   }
 
   function applyCoreParameters(coreModel) {
@@ -824,6 +828,17 @@ export function createLive2DStage({ onTap } = {}) {
     const rect = pane.getBoundingClientRect();
     const localX = e.clientX - rect.left;
     const localY = e.clientY - rect.top;
+
+    // In Pure Waifu Mode, tapping the top edge or outer empty landscape margins reveals
+    // the floating menu instead of triggering a body-part reaction.
+    if (document.documentElement.dataset.waifuOnly === 'true') {
+      const inTopRevealBand = e.clientY <= 68;
+      const inOuterSideMargin =
+        rect.width > rect.height && (localX < rect.width * 0.18 || localX > rect.width * 0.82);
+      if (inTopRevealBand || inOuterSideMargin) {
+        return;
+      }
+    }
 
     if (currentModel && typeof currentModel.focus === 'function') {
       lastManualFocusTs = performance.now();

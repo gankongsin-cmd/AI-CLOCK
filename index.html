@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="midnight" data-low-power="true" data-layout="tablet">
+<html lang="zh-CN" data-theme="midnight" data-low-power="true" data-layout="tablet" data-waifu-only="false">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
@@ -11,7 +11,7 @@
   <title>Airi Clock · 桌面萌妹语音时钟</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./css/style.css?v=20261211k">
+  <link rel="stylesheet" href="./css/style.css?v=20261215a">
 </head>
 <body>
   <div id="app" class="desk-shell">
@@ -442,6 +442,10 @@
               </select>
             </label>
             <label class="field checkbox-field">
+              <input id="cfg-waifu-only" type="checkbox">
+              <span><strong>纯老婆模式（仅显示角色）</strong>（隐藏时钟、天气、状态角标与音量条，角色全屏居中；点击屏幕顶部或两侧空白可呼出菜单）</span>
+            </label>
+            <label class="field checkbox-field">
               <input id="cfg-low-power" type="checkbox">
               <span><strong>2GB 旧平板省内存模式</strong>（24fps、1x 渲染、关闭高耗模糊特效）</span>
             </label>
@@ -763,6 +767,6 @@
     crossorigin="anonymous"
     defer
   ></script>
-  <script type="module" src="./js/app.js?v=20261211k"></script>
+  <script type="module" src="./js/app.js?v=20261215a"></script>
 </body>
 </html>

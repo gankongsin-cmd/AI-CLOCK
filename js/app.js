@@ -398,14 +398,23 @@ function syncLayoutMode(cfg = config) {
 }
 
 function applyAppearance(cfg) {
+  const prevWaifuOnly = document.documentElement.dataset.waifuOnly;
+  const nextWaifuOnly = String(Boolean(cfg.waifuOnlyMode));
   document.documentElement.dataset.theme = cfg.theme || 'midnight';
   document.documentElement.dataset.lowPower = String(Boolean(cfg.lowPower));
+  document.documentElement.dataset.waifuOnly = nextWaifuOnly;
   perfBadge.textContent = cfg.lowPower ? '2GB 省电' : '标准画质';
   clock.setFormat(cfg.timeFormat);
   clock.setPersonality(cfg.personalityPreset);
   alarm.setFormat(cfg.timeFormat);
   syncLayoutMode(cfg);
   syncNightMode(new Date());
+  if (prevWaifuOnly && prevWaifuOnly !== nextWaifuOnly) {
+    requestAnimationFrame(() => stage.resize());
+    if (cfg.waifuOnlyMode && wakeOverlay.hidden) {
+      flashStatusMessage('✨ 已进入纯老婆模式 · 点屏幕顶部或两侧空白可呼出菜单', 4500);
+    }
+  }
 }
 
 async function requestScreenWakeLock() {
@@ -1197,7 +1206,22 @@ function buildWakeGreeting(micReady) {
 document.addEventListener('pointerdown', (event) => {
   if (!wakeOverlay.hidden || settingsDialog.open) return;
   const target = event.target;
-  // Tapping blank space / clock pane / top bar reveals the top bar & resets 10s hide timer;
+  if (topBar && topBar.contains(target)) {
+    revealTopBar();
+    return;
+  }
+  if (config.waifuOnlyMode) {
+    // In Pure Waifu Mode, reveal floating top bar when tapping top edge or outer landscape margins
+    const w = window.innerWidth || 1024;
+    const h = window.innerHeight || 600;
+    const inTopBand = event.clientY <= 72;
+    const inOuterMargin = w > h && (event.clientX <= w * 0.18 || event.clientX >= w * 0.82);
+    if (inTopBand || inOuterMargin) {
+      revealTopBar();
+    }
+    return;
+  }
+  // Tapping blank space / clock pane reveals the top bar & resets 10s hide timer;
   // tapping the character itself keeps the clean desk stage undisturbed.
   if (avatarPane && avatarPane.contains(target)) {
     return;
@@ -1342,6 +1366,7 @@ const fieldIds = {
   customModelUrl: 'cfg-custom-model-url',
   theme: 'cfg-theme',
   layoutMode: 'cfg-layout-mode',
+  waifuOnlyMode: 'cfg-waifu-only',
   timeFormat: 'cfg-time-format',
   lowPower: 'cfg-low-power',
   nightDimEnabled: 'cfg-night-dim-enabled',
@@ -1583,6 +1608,7 @@ function populateSettingsForm(cfg) {
   el(fieldIds.customModelUrl).value = cfg.customModelUrl;
   el(fieldIds.theme).value = cfg.theme;
   el(fieldIds.layoutMode).value = cfg.layoutMode || 'auto';
+  el(fieldIds.waifuOnlyMode).checked = Boolean(cfg.waifuOnlyMode);
   el(fieldIds.timeFormat).value = cfg.timeFormat;
   el(fieldIds.lowPower).checked = Boolean(cfg.lowPower);
   el(fieldIds.nightDimEnabled).checked = cfg.nightDimEnabled !== false;
@@ -1671,6 +1697,7 @@ function readSettingsForm() {
     customModelUrl: el(fieldIds.customModelUrl).value.trim(),
     theme: el(fieldIds.theme).value,
     layoutMode: el(fieldIds.layoutMode).value,
+    waifuOnlyMode: el(fieldIds.waifuOnlyMode).checked,
     timeFormat: el(fieldIds.timeFormat).value,
     lowPower: el(fieldIds.lowPower).checked,
     nightDimEnabled: el(fieldIds.nightDimEnabled).checked,
