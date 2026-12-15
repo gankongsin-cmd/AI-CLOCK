@@ -331,17 +331,46 @@ export function createLive2DStage({ onTap } = {}) {
     const origH = Math.max(1, baseModelHeight);
     const preset = MODEL_PRESETS[activePresetKey] || { scaleBoost: 1.25, yRatio: 0.06 };
     const waifuOnly = document.documentElement.dataset.waifuOnly === 'true';
+    const isPortrait = height > width;
 
-    const boost = waifuOnly ? preset.scaleBoost * 1.06 : preset.scaleBoost;
-    const scaleByH = (height / origH) * boost;
-    const scaleByW = (width / origW) * 1.45;
-    const scale = Math.min(scaleByH, scaleByW);
+    let scale;
+    let posX;
+    let posY;
+
+    if (waifuOnly && isPortrait) {
+      // Phone portrait full-stage: keep head completely clear of top bar / camera notch & center vertically
+      const scaleByH = (height / origH) * Math.min(preset.scaleBoost, 1.16);
+      const scaleByW = (width / origW) * 1.56;
+      scale = Math.min(scaleByH, scaleByW);
+      const drawnH = origH * scale;
+      const minTopY = Math.max(76, height * 0.1);
+      const centeredY = (height - drawnH * 0.84) * 0.5;
+      posX = width * 0.5;
+      posY = Math.max(minTopY, centeredY);
+    } else if (isPortrait) {
+      // Phone portrait split (clock top + waifu bottom): prevent top edge from clipping head
+      const scaleByH = (height / origH) * Math.min(preset.scaleBoost, 1.14);
+      const scaleByW = (width / origW) * 1.42;
+      scale = Math.min(scaleByH, scaleByW);
+      const drawnH = origH * scale;
+      const minTopY = Math.max(24, height * 0.07);
+      const centeredY = (height - drawnH * 0.86) * 0.45;
+      posX = width * 0.5;
+      posY = Math.max(minTopY, centeredY);
+    } else {
+      const boost = waifuOnly ? preset.scaleBoost * 1.02 : preset.scaleBoost;
+      const scaleByH = (height / origH) * boost;
+      const scaleByW = (width / origW) * 1.45;
+      scale = Math.min(scaleByH, scaleByW);
+      const xRatio = waifuOnly ? 0.5 : 0.52;
+      const yRatio = waifuOnly ? Math.max(0.055, preset.yRatio) : preset.yRatio;
+      posX = width * xRatio;
+      posY = height * yRatio;
+    }
 
     currentModel.anchor.set(0.5, 0.08);
     currentModel.scale.set(scale);
-    const xRatio = waifuOnly ? 0.5 : 0.52;
-    const yRatio = waifuOnly ? Math.max(0.02, preset.yRatio - 0.02) : preset.yRatio;
-    currentModel.position.set(width * xRatio, height * yRatio);
+    currentModel.position.set(posX, posY);
   }
 
   function applyCoreParameters(coreModel) {
@@ -829,13 +858,15 @@ export function createLive2DStage({ onTap } = {}) {
     const localX = e.clientX - rect.left;
     const localY = e.clientY - rect.top;
 
-    // In Pure Waifu Mode, tapping the top edge or outer empty landscape margins reveals
-    // the floating menu instead of triggering a body-part reaction.
+    // In Pure Waifu Mode, tapping the top edge, portrait bottom blank area, or landscape outer
+    // margins reveals the floating menu instead of triggering a body-part reaction.
     if (document.documentElement.dataset.waifuOnly === 'true') {
-      const inTopRevealBand = e.clientY <= 68;
+      const isLandscapePane = rect.width > rect.height;
+      const inTopRevealBand = e.clientY <= 78;
       const inOuterSideMargin =
-        rect.width > rect.height && (localX < rect.width * 0.18 || localX > rect.width * 0.82);
-      if (inTopRevealBand || inOuterSideMargin) {
+        isLandscapePane && (localX < rect.width * 0.18 || localX > rect.width * 0.82);
+      const inPortraitBottomMargin = !isLandscapePane && localY > rect.height - 76;
+      if (inTopRevealBand || inOuterSideMargin || inPortraitBottomMargin) {
         return;
       }
     }

@@ -1211,12 +1211,14 @@ document.addEventListener('pointerdown', (event) => {
     return;
   }
   if (config.waifuOnlyMode) {
-    // In Pure Waifu Mode, reveal floating top bar when tapping top edge or outer landscape margins
+    // In Pure Waifu Mode, reveal floating top bar when tapping top edge, portrait bottom blank space,
+    // or landscape outer margins
     const w = window.innerWidth || 1024;
     const h = window.innerHeight || 600;
-    const inTopBand = event.clientY <= 72;
+    const inTopBand = event.clientY <= 80;
     const inOuterMargin = w > h && (event.clientX <= w * 0.18 || event.clientX >= w * 0.82);
-    if (inTopBand || inOuterMargin) {
+    const inPortraitBottom = w <= h && event.clientY >= h - 76;
+    if (inTopBand || inOuterMargin || inPortraitBottom) {
       revealTopBar();
     }
     return;

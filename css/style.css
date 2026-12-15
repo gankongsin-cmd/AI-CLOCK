@@ -195,7 +195,7 @@ html[data-low-power="true"] .ambient-bg {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 20px 10px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 20px 10px;
   background: linear-gradient(180deg, var(--bg) 0%, rgba(13, 16, 27, 0.72) 70%, transparent 100%);
   opacity: 1;
   transform: translateY(0);
@@ -1764,8 +1764,8 @@ html[data-waifu-only="true"] .dino-popup {
   .desk-stage,
   html[data-layout="phone"] .desk-stage {
     grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(240px, 1fr);
-    padding: 52px 16px 12px;
+    grid-template-rows: auto minmax(260px, 1fr);
+    padding: calc(54px + env(safe-area-inset-top, 0px)) 16px 12px;
   }
   html[data-waifu-only="true"] .desk-stage,
   html[data-waifu-only="true"][data-layout="phone"] .desk-stage {
@@ -1773,15 +1773,25 @@ html[data-waifu-only="true"] .dino-popup {
     grid-template-rows: 1fr;
     padding: 0;
   }
-  .avatar-pane {
+  html[data-waifu-only="true"] .dino-popup {
+    left: 50%;
+  }
+  .avatar-pane,
+  html[data-layout="phone"] .avatar-pane {
     margin-top: 0;
   }
-  .clock-pane {
-    gap: 14px;
+  .clock-pane,
+  html[data-layout="phone"] .clock-pane {
+    gap: 10px;
     padding: 4px 2px;
   }
-  .clock-digits {
-    font-size: clamp(4.2rem, min(33cqi, 19vw), 7.2rem);
+  .clock-block,
+  html[data-layout="phone"] .clock-block {
+    gap: 10px;
+  }
+  .clock-digits,
+  html[data-layout="phone"] .clock-digits {
+    font-size: clamp(4.2rem, min(31cqi, 18vw), 6.8rem);
   }
 }
 
