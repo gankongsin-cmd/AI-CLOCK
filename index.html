@@ -11,7 +11,7 @@
   <title>Airi Clock · 桌面萌妹语音时钟</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./css/style.css?v=20261215b">
+  <link rel="stylesheet" href="./css/style.css?v=20261215c">
 </head>
 <body>
   <div id="app" class="desk-shell">
@@ -207,8 +207,22 @@
         </div>
 
         <div id="avatar-loading" class="avatar-loading">正在加载 Live2D 角色...</div>
+        <div id="sleep-zzz" class="sleep-zzz" hidden aria-hidden="true">
+          <span class="zzz-char z1">Z</span>
+          <span class="zzz-char z2">z</span>
+          <span class="zzz-char z3">z</span>
+        </div>
         <div id="emotion-badge" class="emotion-badge">🌸 待机中</div>
       </section>
+
+      <!-- Floating Alarm Ringing Action Card (0 footprint when idle; supports Wake / Snooze 5m) -->
+      <div id="alarm-ring-banner" class="alarm-ring-banner" hidden role="alertdialog" aria-label="闹钟响铃提醒">
+        <div id="alarm-ring-title" class="alarm-ring-title">⏰ 早安闹钟响啦！</div>
+        <div class="alarm-ring-actions">
+          <button type="button" id="btn-alarm-dismiss" class="primary-btn small-btn">☀️ 醒啦</button>
+          <button type="button" id="btn-alarm-snooze" class="secondary-btn small-btn">💤 再睡 5 分钟</button>
+        </div>
+      </div>
 
       <!-- Large Pop-Out Little Dinosaur Sidekick Stage (0 footprint when hidden, fades out smoothly) -->
       <div id="dino-popup" class="dino-popup" hidden aria-hidden="true">
@@ -451,23 +465,49 @@
             </label>
             <label class="field checkbox-field">
               <input id="cfg-night-dim-enabled" type="checkbox">
-              <span><strong>夜间自动变暗护眼</strong>（设定时段内柔暗画面，角色切换为困困待机）</span>
+              <span><strong>夜间定时休眠与护眼作息</strong>（默认 00:00 自动 ZZZ 休眠 → 07:00 醒来）</span>
             </label>
             <label class="field" id="cfg-night-start-wrap">
-              <span>夜间变暗开始时间</span>
+              <span>自动休眠开始时间（默认 00:00）</span>
               <select id="cfg-night-dim-start"></select>
             </label>
             <label class="field" id="cfg-night-end-wrap">
-              <span>夜间变暗结束时间</span>
+              <span>自动醒来结束时间（默认 07:00）</span>
               <select id="cfg-night-dim-end"></select>
+            </label>
+            <label class="field checkbox-field" id="cfg-auto-sleep-wrap">
+              <input id="cfg-auto-sleep" type="checkbox">
+              <span><strong>到点自动进入 ZZZ 深度休眠</strong>（柔声晚安 + 闭眼 8fps 省电 + 飘浮 Zzz）</span>
+            </label>
+            <label class="field checkbox-field" id="cfg-auto-wake-wrap">
+              <input id="cfg-auto-wake" type="checkbox">
+              <span><strong>到点自动每日早安闹钟唤醒</strong>（响铃 + 醒啦/贪睡 5 分钟 + 小恐龙报天气 + 爱莉早安简报）</span>
             </label>
             <label class="field checkbox-field" id="cfg-night-mute-mic-wrap">
               <input id="cfg-night-mute-mic" type="checkbox">
-              <span><strong>夜间自动暂停麦克风监听</strong>（防止旧 Android 平板半夜提示音，早上自动恢复监听）</span>
+              <span><strong>休眠时段自动暂停麦克风监听</strong>（防止旧 Android 平板半夜提示音，早上自动恢复监听）</span>
             </label>
             <label class="field checkbox-field">
               <input id="cfg-hourly-chime" type="checkbox">
-              <span><strong>整点语音报时</strong>（柔和风铃 + 报整点 + 分时段关心，自动避开夜间变暗时段）</span>
+              <span><strong>整点语音报时</strong>（柔和风铃 + 报整点 + 分时段关心，自动避开休眠时段）</span>
+            </label>
+            <label class="field checkbox-field">
+              <input id="cfg-proactive" type="checkbox">
+              <span><strong>白天主动关怀提醒</strong>（平板电量 ≤15% 未充电时小恐龙呼救、外面突然转雨提醒带伞）</span>
+            </label>
+            <label class="field">
+              <span>氛围白噪音（0 音频文件 · 说话自动压低音量）</span>
+              <select id="cfg-ambient-sound">
+                <option value="off">关闭氛围白噪音</option>
+                <option value="auto_rain">随天气自动雨声（窗外下雨时自动轻播）</option>
+                <option value="rain">柔和雨声（助眠 / 桌搭氛围）</option>
+                <option value="fire">温暖壁炉声（柔和暖噪）</option>
+                <option value="cafe">柔和粉红白噪音（番茄专注学习）</option>
+              </select>
+            </label>
+            <label class="field" id="cfg-ambient-volume-wrap" hidden>
+              <span>氛围白噪音音量（<output id="out-ambient-volume">22</output>%）</span>
+              <input id="cfg-ambient-volume" type="range" min="0.05" max="0.6" step="0.02">
             </label>
             <label class="field checkbox-field">
               <input id="cfg-weather-enabled" type="checkbox">
@@ -492,9 +532,18 @@
           </div>
         </fieldset>
 
-        <!-- 2. Master Profile, Fixed Memories & Context Memory -->
+        <!-- 2. Master Profile, Bond Level, Fixed Memories & Context Memory -->
         <fieldset class="setting-group">
-          <legend>2. 主人信息与记忆</legend>
+          <legend>2. 主人信息、亲密度与记忆</legend>
+          <div class="bond-card" aria-label="角色亲密度">
+            <div class="bond-card-top">
+              <span id="bond-level-text" class="bond-level-text">💗 亲密度 Lv.1 · 初遇萌芽</span>
+              <span id="bond-meta-text" class="bond-meta-text">0 / 30 pt</span>
+            </div>
+            <div class="bond-bar-track" aria-hidden="true">
+              <div id="bond-bar-fill" class="bond-bar-fill"></div>
+            </div>
+          </div>
           <div class="field-grid">
             <label class="field">
               <span>她对你的称呼（主人昵称）</span>
@@ -737,7 +786,7 @@
               <input id="cfg-vad-silence" type="range" min="0.6" max="2.2" step="0.1">
             </label>
             <p class="field-hint field-full">
-              💡 <strong>功能模式（区分聊天与工具）</strong>：在任意监听模式下喊「爱莉，功能模式」，等她回应「主人，在！」后 10 秒内可直接说「6点半叫我」「明天早上7点起床」「倒计时3分钟泡面」「取消闹钟」等指令。
+              💡 <strong>功能模式与日常仪式</strong>：喊「爱莉，功能模式」后 10 秒内可说「6点半叫我」「专注25分钟」「倒计时3分钟泡面」「抽今天运势」「打开雨声」「关闭白噪音」；平时说「晚安」自动进入 ZZZ 休眠、说「早安」触发晨间简报、夸「小恐龙可爱」有吃醋彩蛋哦！
             </p>
           </div>
         </fieldset>
@@ -767,6 +816,6 @@
     crossorigin="anonymous"
     defer
   ></script>
-  <script type="module" src="./js/app.js?v=20261215b"></script>
+  <script type="module" src="./js/app.js?v=20261215c"></script>
 </body>
 </html>

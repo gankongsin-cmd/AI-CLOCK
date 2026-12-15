@@ -223,7 +223,7 @@ export function buildSiliconFlowTtsSpec(text, cfg, emotion = 'normal') {
   return { effectiveVoice, modelName, styledInput, speed: apiSpeed, playbackRate, cacheKey };
 }
 
-export function createAudioEngine({ cache } = {}) {
+export function createAudioEngine({ cache, onDuckChange } = {}) {
   const ttsCache = cache || createTtsCache();
   let audioCtx = null;
   let activeSource = null;
@@ -238,9 +238,23 @@ export function createAudioEngine({ cache } = {}) {
   let speechStartTimerId = null;
   let muted = false;
   let speaking = false;
+  let duckCount = 0;
   let cloudTtsBlockedUntil = 0;
   let warmingFiller = false;
   const voicesChangedListeners = new Set();
+
+  function notifyDuck(active) {
+    const prev = duckCount > 0;
+    duckCount = Math.max(0, duckCount + (active ? 1 : -1));
+    const next = duckCount > 0;
+    if (prev !== next && typeof onDuckChange === 'function') {
+      try {
+        onDuckChange(next);
+      } catch {
+        // Ignore callback errors
+      }
+    }
+  }
 
   if ('speechSynthesis' in window) {
     window.speechSynthesis.getVoices();
@@ -470,6 +484,7 @@ export function createAudioEngine({ cache } = {}) {
       const finish = () => {
         if (settled) return;
         settled = true;
+        notifyDuck(false);
         if (activeFinish === finish) activeFinish = null;
         stopLipLoops(onMouth);
         if (activeSource === source) {
@@ -566,6 +581,7 @@ export function createAudioEngine({ cache } = {}) {
       const finish = () => {
         if (settled) return;
         settled = true;
+        notifyDuck(false);
         if (activeFinish === finish) activeFinish = null;
         stopLipLoops(onMouth);
         resolve();
@@ -625,6 +641,7 @@ export function createAudioEngine({ cache } = {}) {
 
     const mySeq = ++speakSeq;
     speaking = true;
+    notifyDuck(true);
     if (typeof onStart === 'function') onStart();
 
     let source = 'none';
@@ -677,6 +694,7 @@ export function createAudioEngine({ cache } = {}) {
         source = 'browser';
       }
     } finally {
+      notifyDuck(false);
       if (mySeq === speakSeq) {
         speaking = false;
         stopLipLoops(onMouth);
@@ -709,6 +727,27 @@ export function createAudioEngine({ cache } = {}) {
         { freq: 1318.51, start: 1.04, dur: 0.45, gain: 0.19 },
       ];
       totalMs = 1520;
+    } else if (kind === 'fortune') {
+      // Wooden omikuji rattle + bright sparkling reveal chord (~1.05s)
+      notes = [
+        { freq: 440, start: 0.0, dur: 0.08, gain: 0.12 },
+        { freq: 523.25, start: 0.1, dur: 0.08, gain: 0.12 },
+        { freq: 440, start: 0.2, dur: 0.08, gain: 0.12 },
+        { freq: 587.33, start: 0.3, dur: 0.09, gain: 0.13 },
+        { freq: 783.99, start: 0.48, dur: 0.26, gain: 0.15 },
+        { freq: 1046.5, start: 0.58, dur: 0.32, gain: 0.16 },
+        { freq: 1318.51, start: 0.68, dur: 0.38, gain: 0.17 },
+      ];
+      totalMs = 1080;
+    } else if (kind === 'pomodoro') {
+      // Upbeat 4-note focus-complete fanfare (~1.05s)
+      notes = [
+        { freq: 523.25, start: 0.0, dur: 0.2, gain: 0.14 },
+        { freq: 659.25, start: 0.14, dur: 0.2, gain: 0.15 },
+        { freq: 783.99, start: 0.28, dur: 0.24, gain: 0.16 },
+        { freq: 1046.5, start: 0.44, dur: 0.54, gain: 0.18 },
+      ];
+      totalMs = 1040;
     } else if (kind === 'timer') {
       notes = [
         { freq: 880, start: 0, dur: 0.38, gain: 0.14 },
@@ -745,22 +784,27 @@ export function createAudioEngine({ cache } = {}) {
     }
     activeChimeNodes = spawnedOscs;
 
-    await new Promise((resolve) => {
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        if (activeChimeFinish === finish) activeChimeFinish = null;
-        if (activeChimeTimer) {
-          clearTimeout(activeChimeTimer);
-          activeChimeTimer = null;
-        }
-        activeChimeNodes = [];
-        resolve();
-      };
-      activeChimeFinish = finish;
-      activeChimeTimer = setTimeout(finish, totalMs);
-    });
+    notifyDuck(true);
+    try {
+      await new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (activeChimeFinish === finish) activeChimeFinish = null;
+          if (activeChimeTimer) {
+            clearTimeout(activeChimeTimer);
+            activeChimeTimer = null;
+          }
+          activeChimeNodes = [];
+          resolve();
+        };
+        activeChimeFinish = finish;
+        activeChimeTimer = setTimeout(finish, totalMs);
+      });
+    } finally {
+      notifyDuck(false);
+    }
   }
 
   /**
@@ -780,6 +824,7 @@ export function createAudioEngine({ cache } = {}) {
       stop();
       const mySeq = ++speakSeq;
       speaking = true;
+      notifyDuck(true);
       if (typeof onStart === 'function') onStart();
 
       const rawSpeed = Number(cfg?.dinoSpeed);
@@ -799,6 +844,7 @@ export function createAudioEngine({ cache } = {}) {
       const finish = () => {
         if (settled) return;
         settled = true;
+        notifyDuck(false);
         if (activeFinish === finish) activeFinish = null;
         if (speechWatchdogId) {
           clearTimeout(speechWatchdogId);
@@ -838,6 +884,7 @@ export function createAudioEngine({ cache } = {}) {
     stop(onMouth);
     const mySeq = ++speakSeq;
     speaking = true;
+    notifyDuck(true);
 
     try {
       if (cfg.ttsProvider === 'siliconflow') {
@@ -865,6 +912,7 @@ export function createAudioEngine({ cache } = {}) {
       }
       return { source: 'browser', needsWarmCache: false };
     } finally {
+      notifyDuck(false);
       if (mySeq === speakSeq) {
         speaking = false;
         stopLipLoops(onMouth);
@@ -921,6 +969,7 @@ export function createAudioEngine({ cache } = {}) {
 
     const startPump = () => {
       if (!released || pumpPromise || isCancelled()) return;
+      notifyDuck(true);
       pumpPromise = (async () => {
         try {
           while (items.length > 0 && !isCancelled()) {
@@ -949,6 +998,7 @@ export function createAudioEngine({ cache } = {}) {
             }
           }
         } finally {
+          notifyDuck(false);
           pumpPromise = null;
           if (released && items.length > 0 && !isCancelled() && !muted) {
             startPump();

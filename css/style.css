@@ -876,6 +876,152 @@ html[data-night-mode="true"] .timer-chip {
   97.5% { transform: scaleY(0.08); }
 }
 
+/* Dreamy Deep-Sleep Floating Zzz (compositor-only, hidden when awake) */
+.sleep-zzz {
+  position: absolute;
+  top: 14%;
+  right: 20%;
+  z-index: 5;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 2px;
+  color: rgba(196, 206, 255, 0.85);
+  font-weight: 800;
+  text-shadow: 0 2px 10px rgba(10, 14, 30, 0.7);
+}
+
+.sleep-zzz[hidden] {
+  display: none;
+}
+
+.zzz-char {
+  display: inline-block;
+  line-height: 1;
+}
+
+.zzz-char.z1 {
+  font-size: 1.5rem;
+}
+
+.zzz-char.z2 {
+  font-size: 1.15rem;
+  opacity: 0.78;
+}
+
+.zzz-char.z3 {
+  font-size: 0.88rem;
+  opacity: 0.56;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sleep-zzz:not([hidden]) .zzz-char {
+    animation: zzzFloat 3.4s ease-in-out infinite;
+  }
+  .sleep-zzz:not([hidden]) .zzz-char.z2 {
+    animation-delay: 0.65s;
+  }
+  .sleep-zzz:not([hidden]) .zzz-char.z3 {
+    animation-delay: 1.3s;
+  }
+}
+
+@keyframes zzzFloat {
+  0%, 100% {
+    opacity: 0.25;
+    transform: translate3d(0, 6px, 0) scale(0.88);
+  }
+  50% {
+    opacity: 0.92;
+    transform: translate3d(8px, -10px, 0) scale(1.06);
+  }
+}
+
+/* Floating Alarm Ringing Banner (Wake / Snooze 5m; 0 footprint when hidden) */
+.alarm-ring-banner {
+  position: fixed;
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 14px;
+  max-width: min(92vw, 480px);
+  padding: 12px 16px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 168, 200, 0.55);
+  background: rgba(20, 24, 44, 0.94);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+}
+
+.alarm-ring-banner[hidden] {
+  display: none;
+}
+
+.alarm-ring-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.alarm-ring-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Settings Bond / Intimacy Bar */
+.bond-card {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 143, 184, 0.3);
+  background: rgba(255, 143, 184, 0.08);
+}
+
+.bond-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+  font-size: 0.84rem;
+}
+
+.bond-level-text {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.bond-meta-text {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.bond-bar-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(154, 164, 199, 0.22);
+  overflow: hidden;
+}
+
+.bond-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), #ffb6d2);
+  transition: width 0.35s ease;
+}
+
+html[data-deep-sleep="true"] .night-scrim {
+  background: rgba(3, 4, 10, 0.6);
+  opacity: 1;
+}
+
 /* ==========================================================================
    Large Pop-Out Little Dinosaur Overlay (Compositor-only Pop-In & Fade-Out)
    ========================================================================== */

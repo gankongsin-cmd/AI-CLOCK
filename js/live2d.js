@@ -166,9 +166,11 @@ export function createLive2DStage({ onTap } = {}) {
   let isFallbackSvg = false;
   let isLowPower = true;
   let isNightMode = false;
+  let isDeepSleep = false;
   let loadSeq = 0;
 
   function getTargetMaxFps() {
+    if (isDeepSleep) return 8;
     if (isNightMode) return 12;
     return isLowPower ? 24 : 30;
   }
@@ -264,7 +266,11 @@ export function createLive2DStage({ onTap } = {}) {
     let fx = 0.24 * Math.sin(t * 0.55) + 0.1 * Math.sin(t * 1.18);
     let fy = 0.14 * Math.sin(t * 0.38 + 0.7) + 0.05 * Math.cos(t * 0.91);
 
-    if (currentEmotion === 'thinking') {
+    if (isDeepSleep && currentEmotion === 'sleepy') {
+      // Gentle slow sleeping breathing pose with head slightly bowed
+      fx = 0.04 * Math.sin(t * 0.22);
+      fy = -0.34 + 0.03 * Math.sin(t * 0.35);
+    } else if (currentEmotion === 'thinking') {
       fx = 0.35 + 0.08 * Math.sin(t * 0.7);
       fy = 0.22;
     } else if (currentEmotion === 'sleepy') {
@@ -461,11 +467,13 @@ export function createLive2DStage({ onTap } = {}) {
         addParam('Param4', curAngel.eyeScale);
       }
 
-      if (curAngel.eyeOpenScale < 0.99 && typeof coreModel.getParameterValueById === 'function') {
+      const effectiveEyeOpenScale =
+        isDeepSleep && currentEmotion === 'sleepy' ? Math.min(curAngel.eyeOpenScale, 0.12) : curAngel.eyeOpenScale;
+      if (effectiveEyeOpenScale < 0.99 && typeof coreModel.getParameterValueById === 'function') {
         const lOpen = coreModel.getParameterValueById('ParamEyeLOpen');
         const rOpen = coreModel.getParameterValueById('ParamEyeROpen');
-        coreModel.setParameterValueById('ParamEyeLOpen', clamp(lOpen * curAngel.eyeOpenScale, 0, 1));
-        coreModel.setParameterValueById('ParamEyeROpen', clamp(rOpen * curAngel.eyeOpenScale, 0, 1));
+        coreModel.setParameterValueById('ParamEyeLOpen', clamp(lOpen * effectiveEyeOpenScale, 0, 1));
+        coreModel.setParameterValueById('ParamEyeROpen', clamp(rOpen * effectiveEyeOpenScale, 0, 1));
       }
     }
   }
@@ -946,6 +954,18 @@ export function createLive2DStage({ onTap } = {}) {
     }
   }
 
+  function setDeepSleep(nextSleep) {
+    isDeepSleep = Boolean(nextSleep);
+    if (pixiApp && pixiApp.ticker) {
+      pixiApp.ticker.maxFPS = getTargetMaxFps();
+    }
+    if (isDeepSleep && !emotionTimer) {
+      setEmotion('sleepy', 0, '💤 休眠中');
+    } else if (!isDeepSleep && currentEmotion === 'sleepy' && !emotionTimer) {
+      setEmotion(defaultIdleEmotion, 0);
+    }
+  }
+
   return {
     loadModel,
     resize: fitModel,
@@ -953,6 +973,7 @@ export function createLive2DStage({ onTap } = {}) {
     setEmotion,
     setDefaultIdleEmotion,
     setNightMode,
+    setDeepSleep,
     triggerMotion,
     setStageAura,
     getState: () => ({ currentEmotion, defaultIdleEmotion, isFallbackSvg, activePresetKey, activeCustomUrl }),

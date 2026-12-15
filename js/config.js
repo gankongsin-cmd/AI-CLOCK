@@ -100,10 +100,15 @@ export const DEFAULT_CONFIG = {
   timeFormat: '12h', // '12h' | '24h'
   lowPower: true,
   nightDimEnabled: true,
-  nightDimStart: 23,
-  nightDimEnd: 7,
+  nightDimStart: 0, // Default 00:00 (midnight ZZZ)
+  nightDimEnd: 7,   // Default 07:00 (morning wake-up)
+  autoSleepEnabled: true,
+  autoWakeEnabled: true,
   nightMuteMic: true,
   hourlyChimeEnabled: true,
+  proactiveEnabled: true,
+  ambientSound: 'off', // off | rain | cafe | fire | auto_rain
+  ambientVolume: 0.22,
 
   // Local Weather (Open-Meteo, free & no API key)
   weatherEnabled: true,
@@ -196,12 +201,20 @@ function normalizeConfig(raw) {
   merged.waifuOnlyMode = Boolean(merged.waifuOnlyMode);
   merged.timeFormat = merged.timeFormat === '24h' ? '24h' : '12h';
   merged.nightDimEnabled = merged.nightDimEnabled !== false;
+  merged.autoSleepEnabled = merged.autoSleepEnabled !== false;
+  merged.autoWakeEnabled = merged.autoWakeEnabled !== false;
   merged.nightMuteMic = merged.nightMuteMic !== false;
   merged.hourlyChimeEnabled = merged.hourlyChimeEnabled !== false;
+  merged.proactiveEnabled = merged.proactiveEnabled !== false;
+  merged.ambientSound = ['off', 'rain', 'cafe', 'fire', 'auto_rain'].includes(merged.ambientSound)
+    ? merged.ambientSound
+    : 'off';
+  const ambVol = Number(merged.ambientVolume);
+  merged.ambientVolume = Number.isFinite(ambVol) ? Math.max(0.05, Math.min(0.65, Number(ambVol.toFixed(2)))) : 0.22;
 
   const startH = Number(merged.nightDimStart);
   const endH = Number(merged.nightDimEnd);
-  merged.nightDimStart = Number.isFinite(startH) ? ((Math.round(startH) % 24) + 24) % 24 : 23;
+  merged.nightDimStart = Number.isFinite(startH) ? ((Math.round(startH) % 24) + 24) % 24 : 0;
   merged.nightDimEnd = Number.isFinite(endH) ? ((Math.round(endH) % 24) + 24) % 24 : 7;
 
   merged.weatherEnabled = merged.weatherEnabled !== false;

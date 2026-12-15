@@ -114,6 +114,12 @@ export function resolveNextAlarmDate({ hour, minute, period = '', dayOffset = nu
   return candidates.find((c) => c.getTime() > minFutureMs) || candidates[candidates.length - 1];
 }
 
+export function detectSnoozeCommand(userText) {
+  const t = String(userText || '').trim();
+  if (!t || t.length > 24) return false;
+  return /(?:再睡|贪睡|赖床|多睡).{0,4}(?:一会|一会儿|几分钟|5分钟|五分钟)|(?:五|5)分钟后(?:再)?叫我/.test(t);
+}
+
 /**
  * Parses natural Chinese one-time alarm voice commands inside Command Mode:
  * - { action: 'cancel' }

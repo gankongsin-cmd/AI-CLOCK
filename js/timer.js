@@ -95,22 +95,25 @@ export function parseTimerCommand(userText, { inCommandMode = false } = {}) {
   const text = String(userText || '').trim();
   if (!text) return null;
 
-  // 1) Cancel timer
-  if (/(?:取消|停止|关掉|关闭|删除|清空|不要|别倒数)(?:这个|那个|我的|当前)?(?:倒计时|倒数|计时器|计时)/.test(text)) {
+  // 1) Cancel timer / Pomodoro
+  if (/(?:取消|停止|关掉|关闭|删除|清空|不要|别倒数|结束)(?:这个|那个|我的|当前)?(?:倒计时|倒数|计时器|计时|番茄钟|番茄|专注)/.test(text)) {
     return { action: 'cancel' };
   }
 
-  // 2) Query remaining timer
+  // 2) Query remaining timer / Pomodoro
   if (
-    /(?:倒计时|倒数|计时器|计时).{0,6}(?:还剩|还有|剩多少|多久|几分钟|几秒)/.test(text) ||
-    /^(?:还剩多久|倒计时多久|计时还剩多久)[？?。！!\s]*$/.test(text)
+    /(?:倒计时|倒数|计时器|计时|番茄钟|专注).{0,6}(?:还剩|还有|剩多少|多久|几分钟|几秒)/.test(text) ||
+    /^(?:还剩多久|倒计时多久|计时还剩多久|专注还剩多久)[？?。！!\s]*$/.test(text)
   ) {
     return { action: 'query' };
   }
 
-  // 3) Start timer: outside Command Mode require explicit intent; inside Command Mode also accept bare durations ("3分钟泡面")
+  // 3) Pomodoro focus intent ("开始专注", "番茄钟", "专注30分钟", "陪我学习25分钟")
+  const isPomodoroIntent = /(?:番茄钟|番茄专注|开始专注|专注模式|陪我学习|陪我工作|陪我写|专心学习|专注\s*(?:\d|[零一二两三四五六七八九十]))/.test(text);
+
+  // 4) Start timer: outside Command Mode require explicit intent; inside Command Mode also accept bare durations ("3分钟泡面")
   const hasTimerIntent =
-    /倒计时|倒数|计时器|计时|(?:后|之后|以后)(?:提醒|叫|喊|通知)/.test(text);
+    isPomodoroIntent || /倒计时|倒数|计时器|计时|(?:后|之后|以后)(?:提醒|叫|喊|通知)/.test(text);
   if (!hasTimerIntent && !(inCommandMode && !/[点:：]/.test(text))) return null;
 
   let totalSec = 0;
@@ -161,6 +164,9 @@ export function parseTimerCommand(userText, { inCommandMode = false } = {}) {
   });
 
   totalSec = Math.round(totalSec);
+  if (totalSec === 0 && isPomodoroIntent) {
+    totalSec = 25 * 60; // Classic 25-minute Pomodoro default
+  }
   if (totalSec < MIN_TIMER_SEC || totalSec > MAX_TIMER_SEC) {
     return null;
   }
@@ -175,17 +181,26 @@ export function parseTimerCommand(userText, { inCommandMode = false } = {}) {
     const tail = text.slice(maxEnd);
     label = cleanTimerLabel(tail);
   }
+  if (isPomodoroIntent && !label) {
+    label = /学习/.test(text) ? '专注学习' : /工作/.test(text) ? '专注工作' : '番茄专注';
+  }
 
-  return { action: 'start', durationSec: totalSec, label };
+  return {
+    action: 'start',
+    durationSec: totalSec,
+    label,
+    mode: isPomodoroIntent ? 'pomodoro_focus' : 'normal',
+  };
 }
 
 export function createTimerController({ onExpire, onCancel } = {}) {
   const chipEl = document.getElementById('timer-chip');
+  const iconEl = chipEl ? chipEl.querySelector('.timer-chip-icon') : null;
   const labelEl = document.getElementById('timer-chip-label');
   const countdownEl = document.getElementById('timer-chip-countdown');
   const cancelBtn = document.getElementById('btn-cancel-timer');
 
-  let activeTimer = null; // { endAt, durationSec, label }
+  let activeTimer = null; // { endAt, durationSec, label, mode }
   let tickId = null;
 
   function saveState() {
@@ -214,6 +229,7 @@ export function createTimerController({ onExpire, onCancel } = {}) {
         endAt: Number(parsed.endAt),
         durationSec: Number(parsed.durationSec) || 60,
         label: String(parsed.label || '').slice(0, 14),
+        mode: ['pomodoro_focus', 'pomodoro_break'].includes(parsed.mode) ? parsed.mode : 'normal',
       };
     } catch {
       return null;
@@ -236,8 +252,14 @@ export function createTimerController({ onExpire, onCancel } = {}) {
       return;
     }
     const remMs = Math.max(0, activeTimer.endAt - Date.now());
+    if (iconEl) {
+      iconEl.textContent =
+        activeTimer.mode === 'pomodoro_focus' ? '🍅' : activeTimer.mode === 'pomodoro_break' ? '☕' : '⏱️';
+    }
     if (labelEl) {
-      labelEl.textContent = activeTimer.label ? `${activeTimer.label} ·` : '倒计时 ·';
+      const defaultTitle =
+        activeTimer.mode === 'pomodoro_focus' ? '专注' : activeTimer.mode === 'pomodoro_break' ? '休息' : '倒计时';
+      labelEl.textContent = activeTimer.label ? `${activeTimer.label} ·` : `${defaultTitle} ·`;
     }
     if (countdownEl) {
       countdownEl.textContent = formatCountdownClock(remMs);
@@ -274,12 +296,13 @@ export function createTimerController({ onExpire, onCancel } = {}) {
     render();
   }
 
-  function start(durationSec, label = '') {
+  function start(durationSec, label = '', { mode = 'normal' } = {}) {
     const sec = Math.max(MIN_TIMER_SEC, Math.min(MAX_TIMER_SEC, Math.round(Number(durationSec) || 60)));
     activeTimer = {
       endAt: Date.now() + sec * 1000,
       durationSec: sec,
       label: String(label || '').trim().slice(0, 14),
+      mode: ['pomodoro_focus', 'pomodoro_break'].includes(mode) ? mode : 'normal',
     };
     saveState();
     stopTick();

@@ -84,7 +84,14 @@ function formatTimeGapHint(lastTs) {
   return `距离上次聊天已经过去了约 ${diffDays} 天。`;
 }
 
-function buildSystemPrompt(cfg, memoryState, weatherSummary = '', dinoContext = null, alarmContext = null) {
+function buildSystemPrompt(
+  cfg,
+  memoryState,
+  weatherSummary = '',
+  dinoContext = null,
+  alarmContext = null,
+  { bondSnapshot = null, ritualContext = null } = {}
+) {
   const name = cfg.name || '爱莉';
   const master = cfg.masterName || '主人';
   const parts = [];
@@ -94,11 +101,33 @@ function buildSystemPrompt(cfg, memoryState, weatherSummary = '', dinoContext = 
   }
 
   parts.push(`你的名字是：${name}。请称呼对方为「${master}」。`);
+  if (bondSnapshot && bondSnapshot.title) {
+    const streakNote = bondSnapshot.streakDays > 1 ? `，已连续陪伴 ${bondSnapshot.streakDays} 天` : '';
+    parts.push(
+      `【当前亲密度】Lv.${bondSnapshot.level}「${bondSnapshot.title}」${streakNote}。语气参考：${bondSnapshot.toneHint}`
+    );
+  }
   parts.push(`当前真实时间：${getChineseNowSummary(cfg.timeFormat)}。`);
   if (weatherSummary) {
     parts.push(`【当地实时天气】\n${weatherSummary}`);
   }
-  if (alarmContext && alarmContext.timePhrase) {
+  if (ritualContext && ritualContext.kind === 'goodnight') {
+    parts.push(
+      `【晚安入睡仪式】${master}准备睡觉并即将进入夜间休眠模式了。请结合今天聊过的内容或明天天气（如果明天可能下雨顺口提醒带伞），用软绵绵困困的语气温暖道晚安（20~35字以内，开头用 [sleepy]）。`
+    );
+  } else if (ritualContext && ritualContext.kind === 'morning') {
+    parts.push(
+      `【早安晨间简报】小恐龙刚刚替你报完了今天的日期、星期和天气：「${ritualContext.dinoFact || ''}」。请不要机械复述数字，直接按你当前的性格元气叫醒/问候${master}，并顺便给一句贴心鼓励或提醒（18~34字以内，开头带情绪标签）。`
+    );
+  } else if (ritualContext && ritualContext.kind === 'fortune') {
+    parts.push(
+      `【每日运势抽签】小恐龙刚刚替${master}摇出了今日签文：「${ritualContext.tier}」，幸运物是「${ritualContext.luckyItem}」。请不要死板照念，用你当前的性格俏皮或暖心地帮${master}解签并送上一句好运祝福（18~34字以内，开头带情绪标签）。`
+    );
+  } else if (ritualContext && ritualContext.kind === 'pomodoro') {
+    parts.push(
+      `【番茄专注完成】${master}刚刚坚持完成了 ${ritualContext.minutes || 25} 分钟的专注学习/工作！请按你当前的性格热情夸夸${master}，并提醒趁 5 分钟休息喝口水、活动肩膀（18~34字以内，开头带情绪标签）。`
+    );
+  } else if (alarmContext && alarmContext.timePhrase) {
     const taskPart = alarmContext.label ? `「${alarmContext.label}」` : '';
     parts.push(
       `【一次性闹钟响铃场景】${master}设定在 ${alarmContext.timePhrase} 的${taskPart}闹钟响了！铃声已经响过，桌面宠物小恐龙也刚刚向${master}准确报了时。请不要重复机械报时，直接用你当前的性格自然地喊醒或提醒${master}${taskPart ? `去${alarmContext.label}` : ''}（14~28字以内，最开头带一个情绪标签）。`
@@ -151,11 +180,35 @@ function buildSystemPrompt(cfg, memoryState, weatherSummary = '', dinoContext = 
   return parts.filter(Boolean).join('\n\n');
 }
 
-function buildDemoReply(userText, cfg, weatherSnapshot = null, dinoContext = null, alarmContext = null) {
+function buildDemoReply(
+  userText,
+  cfg,
+  weatherSnapshot = null,
+  dinoContext = null,
+  alarmContext = null,
+  { ritualContext = null } = {}
+) {
   const name = cfg.name || '爱莉';
   const master = cfg.masterName || '主人';
   const now = new Date();
   const t = userText.trim();
+
+  if (ritualContext && ritualContext.kind === 'goodnight') {
+    const rainHint =
+      weatherSnapshot && Number.isFinite(weatherSnapshot.tomorrowRainMax) && weatherSnapshot.tomorrowRainMax >= 45
+        ? '明天可能会下雨记得带伞，'
+        : '';
+    return `[sleepy] 晚安啦${master}，${rainHint}我也闭上眼睛进入休眠陪着你，明早七点准时叫你哦~`;
+  }
+  if (ritualContext && ritualContext.kind === 'morning') {
+    return `[happy] 早安${master}！新的一天元气满满开始啦，记得喝杯温水吃早餐，${name}今天也会乖乖陪着你哦！`;
+  }
+  if (ritualContext && ritualContext.kind === 'fortune') {
+    return `[happy] 哇，${master}抽到了${ritualContext.tier}呢！带上${ritualContext.luckyItem}，今天一定超级顺利的！`;
+  }
+  if (ritualContext && ritualContext.kind === 'pomodoro') {
+    return `[happy] 太棒啦${master}！坚持专注了${ritualContext.minutes || 25}分钟，快伸个懒腰喝口水，休息五分钟吧！`;
+  }
 
   if (alarmContext && alarmContext.timePhrase) {
     const taskPart = alarmContext.label ? `该去${alarmContext.label}啦` : '时间到啦快行动吧';
@@ -550,6 +603,8 @@ export function createBrainController(initialCfg) {
       weatherSnapshot = null,
       dinoContext = null,
       alarmContext = null,
+      bondSnapshot = null,
+      ritualContext = null,
       onEmotion,
       onSentence,
       onFallbackNotice,
@@ -563,7 +618,9 @@ export function createBrainController(initialCfg) {
     const inCooldown = Date.now() < cloudLlmBlockedUntil;
     if (!hasCloudLlm(cfg) || inCooldown) {
       await new Promise((r) => setTimeout(r, 120));
-      const parsed = parseEmotionReply(buildDemoReply(cleanInput, cfg, weatherSnapshot, dinoContext, alarmContext));
+      const parsed = parseEmotionReply(
+        buildDemoReply(cleanInput, cfg, weatherSnapshot, dinoContext, alarmContext, { ritualContext })
+      );
       recordTurn(cleanInput, parsed, cfg);
       if (typeof onEmotion === 'function') onEmotion(parsed.emotion);
       if (typeof onSentence === 'function' && parsed.text) onSentence(parsed.text, parsed.emotion);
@@ -571,7 +628,10 @@ export function createBrainController(initialCfg) {
     }
 
     const maxMsgs = (Number(cfg?.contextTurns) || 8) * 2;
-    const systemContent = buildSystemPrompt(cfg, memoryState, weatherSummary, dinoContext, alarmContext);
+    const systemContent = buildSystemPrompt(cfg, memoryState, weatherSummary, dinoContext, alarmContext, {
+      bondSnapshot,
+      ritualContext,
+    });
     const messages = [
       { role: 'system', content: systemContent },
       ...memoryState.history.slice(-maxMsgs).map((m) => ({ role: m.role, content: m.content })),
@@ -678,7 +738,9 @@ export function createBrainController(initialCfg) {
         recordTurn(cleanInput, partial, cfg);
         return partial;
       }
-      const fallback = parseEmotionReply(buildDemoReply(cleanInput, cfg, weatherSnapshot, dinoContext, alarmContext));
+      const fallback = parseEmotionReply(
+        buildDemoReply(cleanInput, cfg, weatherSnapshot, dinoContext, alarmContext, { ritualContext })
+      );
       recordTurn(cleanInput, fallback, cfg);
       if (typeof onEmotion === 'function') onEmotion(fallback.emotion);
       if (typeof onSentence === 'function' && fallback.text) onSentence(fallback.text, fallback.emotion);
