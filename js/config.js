@@ -147,6 +147,7 @@ export const DEFAULT_CONFIG = {
   ttsCustomVoice: '',
   ttsSpeed: 1.0,
   ttsPitch: 1.22,
+  ttsEmotionPromptEnabled: true,
   fastFillerEnabled: true,
   dinoRelayEnabled: true,
   dinoPopupEnabled: true,
@@ -249,6 +250,7 @@ function normalizeConfig(raw) {
   }
 
   merged.ttsProvider = merged.ttsProvider === 'browser' ? 'browser' : 'siliconflow';
+  merged.ttsEmotionPromptEnabled = merged.ttsEmotionPromptEnabled !== false;
   merged.fastFillerEnabled = merged.fastFillerEnabled !== false;
   merged.dinoRelayEnabled = merged.dinoRelayEnabled !== false;
   merged.dinoPopupEnabled = merged.dinoPopupEnabled !== false;

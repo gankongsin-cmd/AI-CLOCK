@@ -11,7 +11,7 @@
   <title>Airi Clock · 桌面萌妹语音时钟</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./css/style.css?v=20261217b">
+  <link rel="stylesheet" href="./css/style.css?v=20261217c">
 </head>
 <body>
   <div id="app" class="desk-shell">
@@ -397,6 +397,7 @@
         <div class="tip-banner">
           <strong>双 Key / 单 Key 都支持（自动兜底）：</strong>
           既可以<strong>大脑用 DeepSeek 官方 Key + 语音用硅基流动 Key</strong>（推荐），也可以只填一个<strong>硅基流动 SiliconFlow Key</strong>同时驱动对话与 <em>CosyVoice2 情绪女声</em>；留空或额度用尽时自动切回浏览器兜底女声与本地回应。
+          <div id="pwa-offline-status" style="margin-top:6px; opacity:0.9;">📶 正在检测离线 PWA 缓存状态...</div>
         </div>
 
         <!-- 1. Character, Clock & Weather -->
@@ -637,6 +638,17 @@
               <span>近期聊过摘要（自动生成，也可手动编辑或清空）</span>
               <textarea id="cfg-context-summary" rows="2" placeholder="开启云端对话后，超出轮数的历史对话会自动总结在这里..."></textarea>
             </label>
+
+            <div class="field field-full">
+              <span>对话与语音排查日志（本地保存最近 300 条，含系统时钟、小恐龙播报、AI 原文与 TTS 发送原文）</span>
+              <div class="context-status-row">
+                <span id="chat-log-meta" class="meta-chip">已记录 0 条日志</span>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <button type="button" id="btn-export-chat-log" class="secondary-btn small-btn">📥 导出对话日志 (.csv)</button>
+                  <button type="button" id="btn-clear-chat-log" class="text-btn danger-text small-btn">清空日志</button>
+                </div>
+              </div>
+            </div>
           </div>
         </fieldset>
 
@@ -715,6 +727,10 @@
             <label class="field">
               <span>浏览器兜底音调可爱度（<output id="out-tts-pitch">1.22</output>）</span>
               <input id="cfg-tts-pitch" type="range" min="0.9" max="1.5" step="0.02">
+            </label>
+            <label class="field checkbox-field" id="cfg-tts-emotion-prompt-wrap">
+              <input id="cfg-tts-emotion-prompt" type="checkbox">
+              <span><strong>云端语音情绪语气指令</strong>（已精简为官方短格式防止念出提示词；若仍偶发念出语气词可关闭改发纯文本）</span>
             </label>
             <label class="field checkbox-field" id="cfg-fast-filler-wrap">
               <input id="cfg-fast-filler" type="checkbox">
@@ -854,6 +870,6 @@
     crossorigin="anonymous"
     defer
   ></script>
-  <script type="module" src="./js/app.js?v=20261217b"></script>
+  <script type="module" src="./js/app.js?v=20261217c"></script>
 </body>
 </html>

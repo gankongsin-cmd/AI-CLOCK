@@ -39,10 +39,15 @@ function fetchWithTimeout(url, options = {}, timeoutMs = TTS_TIMEOUT_MS) {
     .finally(() => clearTimeout(timer));
 }
 
-function cleanTextForSpeech(text) {
+const TTS_STAGE_DIR_RE = /[（(][^）()]{0,18}(?:语气|轻声|小声|微笑|笑声|笑|叹气|眨眼|害羞|撒娇|开心|生气|吃醋|困|低声|动作|情绪|点头|摇头|脸红|俏皮|温柔|傲娇)[^）()]{0,12}[）)]/gi;
+
+export function cleanTextForSpeech(text) {
   return String(text || '')
-    .replace(/\[remember[:：][^\]]+\]/gi, '')
-    .replace(/\[[a-z_]+\]/gi, '')
+    .replace(/[\[【]remember[:：][^\]】]*(?:[\]】]|$)/gi, '')
+    .replace(/<\|[^|>]+\|>/g, '')
+    .replace(/\[[a-z_\s:-]{1,24}\]/gi, '')
+    .replace(/【[^】]{1,20}】/g, '')
+    .replace(TTS_STAGE_DIR_RE, '')
     .replace(/[*_`~#<>]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -59,14 +64,26 @@ function resolveSiliconFlowModel(voiceId) {
 
 const TAIL_SILENCE_PAD_SEC = 0.18; // Prevents Chrome/Android audio buffer from chopping the final ~100ms on onended
 
-export function formatCosyVoiceInput(text, emotion = 'normal', modelName = '', personalityPreset = 'genki') {
+export function formatCosyVoiceInput(
+  text,
+  emotion = 'normal',
+  modelName = '',
+  personalityPreset = 'genki',
+  { emotionPromptEnabled = true } = {}
+) {
   if (!/CosyVoice2/i.test(modelName)) return text;
-  const prompt = getCosyVoiceEmotionPrompt(emotion, personalityPreset);
   // Replace bare trailing '~' (which often truncates soft particles like 呀/呢) and append gentle '……'
   // so CosyVoice2 fully releases the final vowel instead of cutting off mid-syllable.
   let safeText = String(text || '').replace(/[~～]+$/g, '').trim();
   if (safeText && !/[…]{1,2}$|\.\.\.$/.test(safeText)) {
     safeText = `${safeText}……`;
+  }
+  if (!emotionPromptEnabled) {
+    return safeText;
+  }
+  const prompt = getCosyVoiceEmotionPrompt(emotion, personalityPreset);
+  if (!prompt) {
+    return safeText;
   }
   return `${prompt}<|endofprompt|>${safeText}`;
 }
@@ -209,7 +226,9 @@ export function buildSiliconFlowTtsSpec(text, cfg, emotion = 'normal') {
 
   const modelName = resolveSiliconFlowModel(effectiveVoice);
   const isCosy2 = /CosyVoice2/i.test(modelName);
-  const styledInput = formatCosyVoiceInput(text, emotion, modelName, cfg.personalityPreset);
+  const styledInput = formatCosyVoiceInput(text, emotion, modelName, cfg.personalityPreset, {
+    emotionPromptEnabled: cfg?.ttsEmotionPromptEnabled !== false,
+  });
   const userSpeed = Math.min(1.4, Math.max(0.8, Number(cfg.ttsSpeed) || 1.0));
   // SiliconFlow CosyVoice2 server-side time-stretching (speed != 1.0) clips the trailing vowel;
   // always request native speed=1.0 from CosyVoice2 and apply userSpeed cleanly in Web Audio!
@@ -690,6 +709,7 @@ export function createAudioEngine({ cache, alarmStore, onDuckChange } = {}) {
     if (typeof onStart === 'function') onStart();
 
     let source = 'none';
+    let sentInput = text;
 
     try {
       let playedCloud = false;
@@ -697,6 +717,7 @@ export function createAudioEngine({ cache, alarmStore, onDuckChange } = {}) {
 
       if (cfg.ttsProvider === 'siliconflow') {
         const spec = buildSiliconFlowTtsSpec(text, cfg, emotion);
+        sentInput = spec.styledInput;
 
         // 1) Cache-first for repeatable lines (body taps, wake greeting): 0 quota, instant, works even offline/in cooldown
         if (cacheable && !bypassCooldown) {
@@ -735,6 +756,7 @@ export function createAudioEngine({ cache, alarmStore, onDuckChange } = {}) {
       }
 
       if (!playedCloud && mySeq === speakSeq && (!muted || ignoreMute)) {
+        sentInput = text;
         await speakBrowserCuteTts(text, cfg, onMouth, mySeq, emotion);
         source = 'browser';
       }
@@ -747,7 +769,7 @@ export function createAudioEngine({ cache, alarmStore, onDuckChange } = {}) {
       if (typeof onEnd === 'function') onEnd();
     }
 
-    return { source };
+    return { source, sentInput };
   }
 
   async function playChime(kind = 'hourly', { ignoreMute = false } = {}) {
@@ -1181,6 +1203,9 @@ export function createAudioEngine({ cache, alarmStore, onDuckChange } = {}) {
 
     const items = [];
     const fetchQueue = [];
+    const traceSpoken = [];
+    const traceSentInputs = [];
+    const traceSources = [];
     let inFlightFetches = 0;
     let pumpPromise = null;
     let firstPlayFired = false;
@@ -1304,6 +1329,9 @@ export function createAudioEngine({ cache, alarmStore, onDuckChange } = {}) {
         Date.now() >= cloudTtsBlockedUntil;
 
       if (!useCloud) {
+        traceSpoken.push(text);
+        traceSentInputs.push(text);
+        traceSources.push('browser');
         items.push({
           text,
           emotion,
@@ -1315,6 +1343,9 @@ export function createAudioEngine({ cache, alarmStore, onDuckChange } = {}) {
       }
 
       const spec = buildSiliconFlowTtsSpec(text, cfg, emotion);
+      traceSpoken.push(text);
+      traceSentInputs.push(spec.styledInput);
+      const sourceIdx = traceSources.push('siliconflow') - 1;
       let resolveReady;
       const readyPromise = new Promise((res) => {
         resolveReady = res;
@@ -1325,6 +1356,7 @@ export function createAudioEngine({ cache, alarmStore, onDuckChange } = {}) {
 
       fetchQueue.push(async () => {
         if (isCancelled() || muted || Date.now() < cloudTtsBlockedUntil) {
+          traceSources[sourceIdx] = 'browser';
           resolveReady({ buffer: null, source: 'browser' });
           return;
         }
@@ -1332,14 +1364,17 @@ export function createAudioEngine({ cache, alarmStore, onDuckChange } = {}) {
           const buf = await fetchSiliconFlowTtsAudio(spec, cfg);
           if (buf && buf.byteLength > 256) {
             cloudTtsBlockedUntil = 0;
+            traceSources[sourceIdx] = 'siliconflow';
             resolveReady({ buffer: buf, source: 'cloud' });
             return;
           }
+          traceSources[sourceIdx] = 'browser';
           resolveReady({ buffer: null, source: 'browser' });
         } catch (err) {
           if (!isCancelled()) {
             handleCloudTtsFailure(err, emitFallbackOnce);
           }
+          traceSources[sourceIdx] = 'browser';
           resolveReady({ buffer: null, source: 'browser' });
         }
       });
@@ -1366,6 +1401,11 @@ export function createAudioEngine({ cache, alarmStore, onDuckChange } = {}) {
       enqueue,
       releasePlayback,
       finish,
+      getTrace: () => ({
+        spokenText: traceSpoken.join(' '),
+        sentInput: traceSentInputs.join(' | '),
+        ttsSource: Array.from(new Set(traceSources)).join('+'),
+      }),
       abort: () => {
         aborted = true;
         if (released) stop(onMouth);

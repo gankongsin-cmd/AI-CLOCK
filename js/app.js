@@ -43,6 +43,7 @@ import {
   pickHighBondTapLine,
 } from './companion.js';
 import { createAmbientSoundController, parseAmbientVoiceCommand } from './ambient.js';
+import { createChatLogController } from './chat-log.js';
 
 const TOP_BAR_IDLE_MS = 10000;
 const PROACTIVE_BATTERY_COOLDOWN_MS = 45 * 60 * 1000;
@@ -139,6 +140,10 @@ const newMemoryInput = document.getElementById('new-memory-input');
 const btnAddMemory = document.getElementById('btn-add-memory');
 const contextMemoryMeta = document.getElementById('context-memory-meta');
 const btnClearContext = document.getElementById('btn-clear-context');
+const chatLogMeta = document.getElementById('chat-log-meta');
+const btnExportChatLog = document.getElementById('btn-export-chat-log');
+const btnClearChatLog = document.getElementById('btn-clear-chat-log');
+const pwaOfflineStatus = document.getElementById('pwa-offline-status');
 
 // Controllers
 const clock = createClockController(config.timeFormat, {
@@ -160,6 +165,7 @@ const audio = createAudioEngine({
 const dinoStage = createDinoStage();
 const bond = createBondController();
 const brain = createBrainController(config);
+const chatLog = createChatLogController();
 const timer = createTimerController({
   onExpire: (expired) => handleTimerExpired(expired),
   onCancel: (prev) => {
@@ -172,6 +178,59 @@ const alarm = createAlarmController({
     flashStatusMessage(`⏰ 已取消${prev.label ? `「${prev.label}」` : ''}闹钟`, 3000);
   },
 });
+
+function getCurrentLocalClockStamp() {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  return `${formatChineseClockPhrase(now, config.timeFormat)} (${hh}:${mm}:${ss})`;
+}
+
+function recordDiagnosticTurn({
+  scene = '语音对话',
+  userInput = '',
+  dinoSpeech = '',
+  llmResult = null,
+  pipeline = null,
+  aiRaw = '',
+  aiSpoken = '',
+  ttsInput = '',
+  emotion = '',
+  ttsSource = '',
+  model = '',
+  note = '',
+} = {}) {
+  const trace = pipeline && typeof pipeline.getTrace === 'function' ? pipeline.getTrace() : null;
+  const effectiveModel =
+    model ||
+    (llmResult
+      ? llmResult.fellBackToDemo
+        ? 'demo-fallback'
+        : config.llmModel || getDefaultLlmModel(config.llmProvider, config.siliconflowRegion)
+      : 'local');
+  const extraNotes = [];
+  if (note) extraNotes.push(note);
+  if (llmResult?.fallbackReason) extraNotes.push(`LLM兜底:${llmResult.fallbackReason}`);
+  if (llmResult?.partialError) extraNotes.push(`流式中断:${llmResult.partialError}`);
+
+  chatLog.add({
+    scene,
+    localClock: getCurrentLocalClockStamp(),
+    userInput,
+    dinoSpeech,
+    aiRaw: aiRaw || llmResult?.rawText || '',
+    aiSpoken: aiSpoken || trace?.spokenText || llmResult?.text || '',
+    ttsInput: ttsInput || trace?.sentInput || '',
+    emotion: emotion || llmResult?.emotion || '',
+    ttsSource: ttsSource || trace?.ttsSource || '',
+    model: effectiveModel,
+    note: extraNotes.join(' | '),
+  });
+  if (settingsDialog?.open) {
+    syncChatLogDisplay();
+  }
+}
 
 function formatLine(template) {
   return String(template || '')
@@ -726,11 +785,19 @@ async function speakDirect(
   setVisualState('speaking', `${config.name || '爱莉'} 正在说话...`);
 
   try {
-    await audio.speak(text, config, {
+    const speakRes = await audio.speak(text, config, {
       emotion,
       cacheable,
       onMouth: (level) => stage.setMouthOpen(level),
       onFallbackNotice: (notice) => showModeAlert(notice, 6000),
+    });
+    recordDiagnosticTurn({
+      scene: badgeOverride || '直接播报',
+      aiSpoken: text,
+      ttsInput: speakRes?.sentInput || text,
+      emotion,
+      ttsSource: speakRes?.source || '',
+      model: 'local',
     });
   } finally {
     finishSpeakingTurn();
@@ -1131,15 +1198,29 @@ async function handleAlarmTriggered(triggered) {
     setVisualState('speaking', `${config.name || '爱莉'} 正在叫你...`);
     followUpPipeline.releasePlayback();
 
-    const { emotion } = await llmPromise;
-    if (emotion && emotion !== followUpEmotion) {
-      stage.setEmotion(emotion, 8500);
+    const llmRes = await llmPromise;
+    if (llmRes?.emotion && llmRes.emotion !== followUpEmotion) {
+      stage.setEmotion(llmRes.emotion, 8500);
     }
 
     await followUpPipeline.finish();
+    recordDiagnosticTurn({
+      scene: isDailyWake ? '每日早安闹钟' : '一次性闹钟',
+      userInput: promptUserMsg,
+      dinoSpeech: dinoAlertText,
+      llmResult: llmRes,
+      pipeline: followUpPipeline,
+      emotion: llmRes?.emotion || followUpEmotion,
+    });
   } catch (err) {
     followUpPipeline.abort();
     console.error('[App] Alarm relay error:', err);
+    recordDiagnosticTurn({
+      scene: isDailyWake ? '每日早安闹钟' : '一次性闹钟',
+      userInput: promptUserMsg,
+      dinoSpeech: dinoAlertText,
+      note: `异常:${err?.message || err}`,
+    });
   } finally {
     finishSpeakingTurn();
   }
@@ -1166,7 +1247,7 @@ async function handleGoodnightRitual(userText = '晚安') {
     setVisualState('thinking', '🌙 正在准备晚安祝福...');
     revealTopBar();
 
-    await brain.askStream(userText, config, {
+    const llmRes = await brain.askStream(userText, config, {
       weatherSummary,
       weatherSnapshot,
       bondSnapshot: bond.getSnapshot(),
@@ -1177,6 +1258,12 @@ async function handleGoodnightRitual(userText = '晚安') {
     });
 
     await pipeline.finish();
+    recordDiagnosticTurn({
+      scene: '晚安仪式',
+      userInput: userText,
+      llmResult: llmRes,
+      pipeline,
+    });
     // Enter deep sleep ZZZ smoothly until next morning wake-up hour!
     manualDeepSleepUntil = getNextWakeTimestamp(new Date());
     manualNightMicOverride = false;
@@ -1234,8 +1321,15 @@ async function handleMorningBriefing(userText = '早安') {
     stage.setEmotion(followUpEmotion, 8000);
     followUpPipeline.releasePlayback();
 
-    await llmPromise;
+    const llmRes = await llmPromise;
     await followUpPipeline.finish();
+    recordDiagnosticTurn({
+      scene: '早安简报',
+      userInput: userText,
+      dinoSpeech: dinoFact,
+      llmResult: llmRes,
+      pipeline: followUpPipeline,
+    });
   } catch (err) {
     followUpPipeline.abort();
     console.error('[App] Morning briefing error:', err);
@@ -1296,8 +1390,16 @@ async function handleDailyFortune({ forceRedraw = false } = {}) {
     stage.setEmotion(followUpEmotion, 8500, `${fortune.emoji} ${fortune.tier}`);
     followUpPipeline.releasePlayback();
 
-    await llmPromise;
+    const llmRes = await llmPromise;
     await followUpPipeline.finish();
+    recordDiagnosticTurn({
+      scene: '每日运势',
+      userInput: '抽今日运势',
+      dinoSpeech: dinoLine,
+      llmResult: llmRes,
+      pipeline: followUpPipeline,
+      note: `${fortune.tier}/${fortune.luckyItem}`,
+    });
   } catch (err) {
     followUpPipeline.abort();
     console.error('[App] Daily fortune error:', err);
@@ -1703,7 +1805,8 @@ async function handleUserUtterance(userText) {
       setVisualState('speaking', `${config.name || '爱莉'} 正在接话...`);
       followUpPipeline.releasePlayback();
 
-      const { emotion, newMemories } = await llmPromise;
+      const llmRes = await llmPromise;
+      const { emotion, newMemories } = llmRes;
       if (emotion && emotion !== followUpEmotion) {
         stage.setEmotion(emotion, 8000);
       }
@@ -1717,10 +1820,25 @@ async function handleUserUtterance(userText) {
       }
 
       await followUpPipeline.finish();
+      recordDiagnosticTurn({
+        scene: `小恐龙接力(${dinoTask.kind})`,
+        userInput: clean,
+        dinoSpeech: dinoTask.dinoSpeech,
+        llmResult: llmRes,
+        pipeline: followUpPipeline,
+        emotion: emotion || followUpEmotion,
+      });
       awardBondXp('chat', 3);
     } catch (err) {
       followUpPipeline.abort();
       console.error('[App] Dino relay error:', err);
+      recordDiagnosticTurn({
+        scene: `小恐龙接力(${dinoTask.kind})`,
+        userInput: clean,
+        dinoSpeech: dinoTask.dinoSpeech,
+        pipeline: followUpPipeline,
+        note: `异常:${err?.message || err}`,
+      });
       stage.setEmotion('sad', 5000);
       const errMsg = `对话异常：${err.message || err}`;
       showModeAlert(errMsg, 6500);
@@ -1753,7 +1871,7 @@ async function handleUserUtterance(userText) {
   }
 
   try {
-    const { emotion, newMemories } = await brain.askStream(clean, config, {
+    const llmRes = await brain.askStream(clean, config, {
       weatherSummary,
       weatherSnapshot,
       bondSnapshot,
@@ -1770,6 +1888,7 @@ async function handleUserUtterance(userText) {
       },
       onFallbackNotice: (notice) => showModeAlert(notice, 6500),
     });
+    const { emotion, newMemories } = llmRes;
 
     if (!emotionApplied) {
       stage.setEmotion(emotion, 8000);
@@ -1784,10 +1903,23 @@ async function handleUserUtterance(userText) {
     }
 
     await pipeline.finish();
+    recordDiagnosticTurn({
+      scene: '语音对话',
+      userInput: clean,
+      llmResult: llmRes,
+      pipeline,
+      emotion,
+    });
     awardBondXp('chat', 3);
   } catch (err) {
     pipeline.abort();
     console.error('[App] Reply error:', err);
+    recordDiagnosticTurn({
+      scene: '语音对话',
+      userInput: clean,
+      pipeline,
+      note: `异常:${err?.message || err}`,
+    });
     stage.setEmotion('sad', 5000);
     const errMsg = `对话异常：${err.message || err}`;
     showModeAlert(errMsg, 6500);
@@ -2050,6 +2182,7 @@ const fieldIds = {
   ttsCustomVoice: 'cfg-tts-custom-voice',
   ttsSpeed: 'cfg-tts-speed',
   ttsPitch: 'cfg-tts-pitch',
+  ttsEmotionPromptEnabled: 'cfg-tts-emotion-prompt',
   fastFillerEnabled: 'cfg-fast-filler',
   dinoRelayEnabled: 'cfg-dino-relay',
   dinoPopupEnabled: 'cfg-dino-popup',
@@ -2149,11 +2282,22 @@ function syncBondDisplay() {
   }
 }
 
+function syncChatLogDisplay() {
+  if (!chatLogMeta) return;
+  const st = chatLog.getStats();
+  chatLogMeta.textContent =
+    st.count > 0 ? `已记录 ${st.count} / ${st.max} 条（最新：${st.lastTime.slice(5, 16)}）` : '已记录 0 条日志';
+  if (btnExportChatLog) {
+    btnExportChatLog.disabled = st.count === 0;
+  }
+}
+
 function syncContextStatusDisplay() {
   const snap = brain.getMemorySnapshot();
   contextMemoryMeta.textContent = `已记住 ${snap.turnCount} 轮对话`;
   el('cfg-context-summary').value = snap.summary;
   syncBondDisplay();
+  syncChatLogDisplay();
 }
 
 async function syncAlarmCacheMetaDisplay(selectedUrl = '') {
@@ -2402,6 +2546,7 @@ function syncConditionalSettingsFields() {
   el('cfg-tts-voice-wrap').hidden = isBrowserTts;
   el('cfg-tts-custom-voice-wrap').hidden = isBrowserTts || el(fieldIds.ttsVoice).value !== 'custom';
   el('cfg-clone-wrap').hidden = isBrowserTts;
+  el('cfg-tts-emotion-prompt-wrap').hidden = isBrowserTts;
   el('cfg-fast-filler-wrap').hidden = isBrowserTts;
 
   const sttProvider = el(fieldIds.sttProvider).value;
@@ -2491,6 +2636,7 @@ function populateSettingsForm(cfg) {
   }
   el(fieldIds.ttsSpeed).value = cfg.ttsSpeed;
   el(fieldIds.ttsPitch).value = cfg.ttsPitch;
+  el(fieldIds.ttsEmotionPromptEnabled).checked = cfg.ttsEmotionPromptEnabled !== false;
   el(fieldIds.fastFillerEnabled).checked = cfg.fastFillerEnabled !== false;
   el(fieldIds.dinoRelayEnabled).checked = cfg.dinoRelayEnabled !== false;
   el(fieldIds.dinoPopupEnabled).checked = cfg.dinoPopupEnabled !== false;
@@ -2574,6 +2720,7 @@ function readSettingsForm() {
     ttsCustomVoice: el(fieldIds.ttsCustomVoice).value.trim(),
     ttsSpeed: Number(el(fieldIds.ttsSpeed).value) || 1.0,
     ttsPitch: Number(el(fieldIds.ttsPitch).value) || 1.22,
+    ttsEmotionPromptEnabled: el(fieldIds.ttsEmotionPromptEnabled).checked,
     fastFillerEnabled: el(fieldIds.fastFillerEnabled).checked,
     dinoRelayEnabled: el(fieldIds.dinoRelayEnabled).checked,
     dinoPopupEnabled: el(fieldIds.dinoPopupEnabled).checked,
@@ -2720,6 +2867,20 @@ btnClearContext.addEventListener('click', () => {
   brain.clearContext();
   syncContextStatusDisplay();
 });
+
+if (btnExportChatLog) {
+  btnExportChatLog.addEventListener('click', () => {
+    const res = chatLog.exportCsvFile();
+    flashStatusMessage(`📥 已导出 ${res.count} 条对话日志（${res.filename}）`, 4200);
+  });
+}
+
+if (btnClearChatLog) {
+  btnClearChatLog.addEventListener('click', () => {
+    chatLog.clear();
+    syncChatLogDisplay();
+  });
+}
 
 btnClearTtsCache.addEventListener('click', async () => {
   btnClearTtsCache.disabled = true;
@@ -3055,6 +3216,42 @@ function populateHourSelect(selectEl) {
   }
 }
 
+function registerOfflineServiceWorker() {
+  if (!('serviceWorker' in navigator)) {
+    if (pwaOfflineStatus) {
+      pwaOfflineStatus.textContent = '⚠️ 当前浏览器不支持离线 Service Worker（运行中断网仍可使用时钟与已缓存闹钟）';
+    }
+    return;
+  }
+  const proto = window.location?.protocol || '';
+  if (proto !== 'https:' && proto !== 'http:') {
+    if (pwaOfflineStatus) {
+      pwaOfflineStatus.textContent = '💡 请通过 HTTPS（如 GitHub Pages）或 localhost 打开以启用离线 PWA 缓存';
+    }
+    return;
+  }
+
+  navigator.serviceWorker
+    .register('./sw.js', { scope: './' })
+    .then(async (reg) => {
+      if (pwaOfflineStatus) {
+        pwaOfflineStatus.textContent = reg.active
+          ? '✅ 离线 PWA 已就绪（断网重启也能打开白发天使、时钟与已缓存闹钟）'
+          : '⏳ 正在后台缓存离线 PWA 资源（完成后断网也可直接打开）...';
+      }
+      await navigator.serviceWorker.ready;
+      if (pwaOfflineStatus) {
+        pwaOfflineStatus.textContent = '✅ 离线 PWA 已就绪（断网重启也能打开白发天使、时钟与已缓存闹钟）';
+      }
+    })
+    .catch((err) => {
+      console.warn('[PWA] Service Worker registration failed:', err);
+      if (pwaOfflineStatus) {
+        pwaOfflineStatus.textContent = '⚠️ 离线 PWA 注册未生效（请确认通过 HTTPS / localhost 访问）';
+      }
+    });
+}
+
 // ==========================================================================
 // Boot Application
 // ==========================================================================
@@ -3099,6 +3296,8 @@ function boot() {
 
   // Quietly pre-cache selected custom alarm MP3 offline for reliable overnight wake-up
   warmActiveAlarmCacheInBackground(config);
+  // Register offline PWA Service Worker so tablet cold-starts even without Wi-Fi
+  registerOfflineServiceWorker();
 }
 
 boot();

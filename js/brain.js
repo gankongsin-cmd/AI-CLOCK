@@ -41,19 +41,35 @@ function fetchWithTimeout(url, options = {}, timeoutMs = LLM_TIMEOUT_MS) {
     .finally(() => clearTimeout(timer));
 }
 
+const STAGE_DIR_RE = /[（(][^）()]{0,18}(?:语气|轻声|小声|微笑|笑声|笑|叹气|眨眼|害羞|撒娇|开心|生气|吃醋|困|低声|动作|情绪|点头|摇头|脸红|俏皮|温柔|傲娇)[^）()]{0,12}[）)]/gi;
+
+export function stripSpokenArtifacts(raw) {
+  return String(raw || '')
+    .replace(/\[remember[:：][^\]]*(?:\]|$)/gi, '')
+    .replace(/【remember[:：][^】]*(?:】|$)/gi, '')
+    .replace(/<\|[^|>]+\|>/g, '')
+    .replace(/\[[a-z_\s:-]{1,24}\]/gi, '')
+    .replace(/【[^】]{1,20}】/g, '')
+    .replace(STAGE_DIR_RE, '')
+    .replace(/[*_`#]/g, '')
+    .replace(/^\s*(?:回复|回答|台词|正文)\s*[:：]\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function parseEmotionReply(rawText) {
   let working = String(rawText || '').trim();
   const newMemories = [];
 
   working = working
-    .replace(/\[remember[:：]\s*([^\]]+)\]/gi, (_, mem) => {
+    .replace(/[\[【]remember[:：]\s*([^\]】]+)[\]】]/gi, (_, mem) => {
       const clean = String(mem || '').replace(/\s+/g, ' ').trim().slice(0, 80);
       if (clean) newMemories.push(clean);
       return '';
     })
     .trim();
 
-  const match = working.match(/^\[([a-z_]+)\]\s*/i);
+  const match = working.match(/^[\[【]\s*([a-z_]+)\s*[\]】]\s*/i);
   let emotion = 'normal';
   let text = working;
 
@@ -65,7 +81,7 @@ export function parseEmotionReply(rawText) {
     text = working.slice(match[0].length).trim();
   }
 
-  text = text.replace(/[*_`#]/g, '').trim();
+  text = stripSpokenArtifacts(text);
   return {
     emotion,
     text: text || '嗯嗯，我在听呢~',
@@ -107,7 +123,11 @@ function buildSystemPrompt(
       `【当前亲密度】Lv.${bondSnapshot.level}「${bondSnapshot.title}」${streakNote}。语气参考：${bondSnapshot.toneHint}`
     );
   }
-  parts.push(`当前真实时间：${getChineseNowSummary(cfg.timeFormat)}。`);
+  const now = new Date();
+  const liveClockPhrase = formatChineseClockPhrase(now, cfg.timeFormat);
+  const live24h = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const liveNowSummary = getChineseNowSummary(cfg.timeFormat);
+  parts.push(`当前真实时间：${liveNowSummary}（口语：${liveClockPhrase}，24小时制：${live24h}）。`);
   if (weatherSummary) {
     parts.push(`【当地实时天气】\n${weatherSummary}`);
   }
@@ -117,7 +137,7 @@ function buildSystemPrompt(
     );
   } else if (ritualContext && ritualContext.kind === 'morning') {
     parts.push(
-      `【早安晨间简报】小恐龙刚刚替你报完了今天的日期、星期和天气：「${ritualContext.dinoFact || ''}」。请不要机械复述数字，直接按你当前的性格元气叫醒/问候${master}，并顺便给一句贴心鼓励或提醒（18~34字以内，开头带情绪标签）。`
+      `【早安晨间简报】小恐龙刚刚替你报完了今天的日期、星期和天气：「${ritualContext.dinoFact || ''}」。请不要机械复述数字，若提及时间必须与「${liveClockPhrase}」完全一致，直接按你当前的性格元气叫醒/问候${master}并给一句鼓励（18~34字以内，开头带情绪标签）。`
     );
   } else if (ritualContext && ritualContext.kind === 'fortune') {
     parts.push(
@@ -130,11 +150,11 @@ function buildSystemPrompt(
   } else if (alarmContext && alarmContext.timePhrase) {
     const taskPart = alarmContext.label ? `「${alarmContext.label}」` : '';
     parts.push(
-      `【一次性闹钟响铃场景】${master}设定在 ${alarmContext.timePhrase} 的${taskPart}闹钟响了！铃声已经响过，桌面宠物小恐龙也刚刚向${master}准确报了时。请不要重复机械报时，直接用你当前的性格自然地喊醒或提醒${master}${taskPart ? `去${alarmContext.label}` : ''}（14~28字以内，最开头带一个情绪标签）。`
+      `【一次性闹钟响铃场景】${master}设定在 ${alarmContext.timePhrase} 的${taskPart}闹钟响了！铃声已经响过，桌面宠物小恐龙也刚刚向${master}准确报了时。请不要重复机械报时，也绝对不要说错时间（当前是${alarmContext.timePhrase}），直接用你当前的性格自然地喊醒或提醒${master}${taskPart ? `去${alarmContext.label}` : ''}（14~28字以内，最开头带一个情绪标签）。`
     );
   } else if (dinoContext && dinoContext.factText) {
     parts.push(
-      `【双人接力场景】你刚刚点名让桌面宠物「小恐龙」替你回答了${master}的问题，小恐龙已经向${master}准确播报了：「${dinoContext.factText}」。请绝对不要机械重复这些数字，直接顺着小恐龙的话自然接一句（比如夸夸小恐龙、提醒带伞/喝水/休息或按你的性格撒娇互动，控制在 14~28 字以内，最开头带一个情绪标签）。`
+      `【双人接力场景】你刚刚点名让桌面宠物「小恐龙」替你回答了${master}的问题，小恐龙已经向${master}准确播报了：「${dinoContext.factText}」。请绝对不要机械重复这些数字，也严禁编造或改口成别的时间/温度（当前真实时间唯一为准：${liveClockPhrase}），直接顺着小恐龙的话自然接一句（比如夸夸小恐龙、提醒带伞/喝水/休息或按你的性格撒娇互动，控制在 14~28 字以内，最开头带一个情绪标签）。`
     );
   }
 
@@ -168,7 +188,8 @@ function buildSystemPrompt(
   }
 
   const formatRules = [
-    '回复规范：用自然简短的口语化中文（1~2 句、35 字以内，第一句简短方便快速语音播报），绝不使用 Markdown 符号、星号或表情符号；最开头必须带且仅带一个情绪标签：[happy]、[shy]、[surprised]、[thinking]、[sleepy]、[sad]、[jealous] 或 [normal]。',
+    '回复规范：用自然简短的口语化中文（1~2 句、35 字以内，第一句简短方便快速语音播报），绝不使用 Markdown 符号、星号、括号舞台动作描写（如（轻声）（笑）等）或表情符号；最开头必须带且仅带一个英文情绪标签：[happy]、[shy]、[surprised]、[thinking]、[sleepy]、[sad]、[jealous] 或 [normal]。',
+    `【唯一实时权威时钟】此刻准确时间是 ${liveNowSummary}（即 ${liveClockPhrase} / ${live24h}）。历史对话和记忆摘要里出现过的几点钟都已过期，任何涉及「现在几点/时段」必须严格以此刻 ${liveClockPhrase} 为准，严禁沿用旧对话里的时间！`,
   ];
   if (cfg.autoRemember) {
     formatRules.push(
@@ -460,10 +481,7 @@ function findSentenceBreakIndex(text, isFirstSentence) {
 }
 
 function cleanSpokenChunk(str) {
-  return String(str || '')
-    .replace(/\[remember[:：][^\]]+\]/gi, '')
-    .replace(/\[[a-z_]+\]/gi, '')
-    .replace(/[*_`#]/g, '')
+  return stripSpokenArtifacts(str)
     .replace(/^[，,、；;：:。！？!?\s]+/, '')
     .trim();
 }
@@ -524,7 +542,7 @@ export function createBrainController(initialCfg) {
         .join('\n');
 
       const prompt = [
-        '请将“已有摘要”和“新增历史对话”合并压缩为一段简洁的中文记忆摘要（控制在 120 字以内，只保留有价值的事实、情绪和未完话题，不要输出客套话或项目符号）：',
+        '请将“已有摘要”和“新增历史对话”合并压缩为一段简洁的中文记忆摘要（控制在 120 字以内，只保留有价值的事实、情绪和未完话题；不要保留“现在几点/当时气温”这类瞬时过时时间数字，不要输出客套话或项目符号）：',
         memoryState.summary ? `已有摘要：${memoryState.summary}` : '已有摘要：无',
         `新增历史对话：\n${transcript}`,
       ].join('\n\n');
@@ -618,13 +636,12 @@ export function createBrainController(initialCfg) {
     const inCooldown = Date.now() < cloudLlmBlockedUntil;
     if (!hasCloudLlm(cfg) || inCooldown) {
       await new Promise((r) => setTimeout(r, 120));
-      const parsed = parseEmotionReply(
-        buildDemoReply(cleanInput, cfg, weatherSnapshot, dinoContext, alarmContext, { ritualContext })
-      );
+      const demoRaw = buildDemoReply(cleanInput, cfg, weatherSnapshot, dinoContext, alarmContext, { ritualContext });
+      const parsed = parseEmotionReply(demoRaw);
       recordTurn(cleanInput, parsed, cfg);
       if (typeof onEmotion === 'function') onEmotion(parsed.emotion);
       if (typeof onSentence === 'function' && parsed.text) onSentence(parsed.text, parsed.emotion);
-      return { ...parsed, fellBackToDemo: true };
+      return { ...parsed, rawText: demoRaw, fellBackToDemo: true };
     }
 
     const maxMsgs = (Number(cfg?.contextTurns) || 8) * 2;
@@ -632,9 +649,21 @@ export function createBrainController(initialCfg) {
       bondSnapshot,
       ritualContext,
     });
+    const nowMs = Date.now();
+    const recentHistory = memoryState.history.slice(-maxMsgs).map((m) => {
+      // Tag stale user turns (>5 min old) with their wall time so DeepSeek never confuses
+      // an earlier 4 PM conversation with the current 6 PM clock!
+      if (m.role === 'user' && m.ts && nowMs - m.ts >= 5 * 60 * 1000) {
+        const d = new Date(m.ts);
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mm = String(d.getMinutes()).padStart(2, '0');
+        return { role: 'user', content: `（早先 ${hh}:${mm} 说过）${m.content}` };
+      }
+      return { role: m.role, content: m.content };
+    });
     const messages = [
       { role: 'system', content: systemContent },
-      ...memoryState.history.slice(-maxMsgs).map((m) => ({ role: m.role, content: m.content })),
+      ...recentHistory,
       { role: 'user', content: cleanInput },
     ];
 
@@ -646,12 +675,28 @@ export function createBrainController(initialCfg) {
     let emittedCount = 0;
 
     const flushAvailableSentences = (forceAll = false) => {
-      // Remove any complete [remember:...] tags already in textBuf
-      textBuf = textBuf.replace(/\[remember[:：][^\]]+\]/gi, '');
+      // Remove any complete [remember:...] / 【...】 / stage-direction (...) tags already in textBuf
+      textBuf = textBuf
+        .replace(/[\[【]remember[:：][^\]】]+[\]】]/gi, '')
+        .replace(/【[^】]{1,20}】/g, '')
+        .replace(STAGE_DIR_RE, '');
 
       while (true) {
-        const bracketIdx = textBuf.indexOf('[');
-        const safeSlice = !forceAll && bracketIdx >= 0 ? textBuf.slice(0, bracketIdx) : textBuf;
+        let holdIdx = -1;
+        if (!forceAll) {
+          for (const ch of ['[', '【', '（', '(']) {
+            const idx = textBuf.indexOf(ch);
+            if (idx >= 0 && (holdIdx === -1 || idx < holdIdx)) {
+              // Only hold open bracket if its closing pair hasn't arrived yet (and bounded to 28 chars)
+              const closeMap = { '[': ']', '【': '】', '（': '）', '(': ')' };
+              const closeIdx = textBuf.indexOf(closeMap[ch], idx + 1);
+              if (closeIdx === -1 && textBuf.length - idx <= 28) {
+                holdIdx = idx;
+              }
+            }
+          }
+        }
+        const safeSlice = !forceAll && holdIdx >= 0 ? textBuf.slice(0, holdIdx) : textBuf;
 
         if (forceAll) {
           const finalPiece = cleanSpokenChunk(safeSlice);
@@ -686,8 +731,9 @@ export function createBrainController(initialCfg) {
             const trimmedStart = headerBuf.trimStart();
             if (!trimmedStart) return;
 
-            if (trimmedStart.startsWith('[')) {
-              const closeIdx = trimmedStart.indexOf(']');
+            if (trimmedStart.startsWith('[') || trimmedStart.startsWith('【')) {
+              const closeCh = trimmedStart.startsWith('【') ? '】' : ']';
+              const closeIdx = trimmedStart.indexOf(closeCh);
               if (closeIdx !== -1) {
                 const rawTag = trimmedStart.slice(1, closeIdx).toLowerCase().trim();
                 if (VALID_EMOTIONS.has(rawTag)) {
@@ -726,25 +772,25 @@ export function createBrainController(initialCfg) {
       cloudLlmBlockedUntil = 0;
       const parsed = parseEmotionReply(fullRaw);
       recordTurn(cleanInput, parsed, cfg);
-      return parsed;
+      return { ...parsed, rawText: fullRaw };
     } catch (err) {
       handleCloudError(err, cfg, onFallbackNotice);
       if (emittedCount > 0) {
         // Persist whatever was already spoken aloud so next turn keeps accurate conversation memory
-        const partial = parseEmotionReply(streamedRaw || `[${resolvedEmotion}] ${textBuf}`);
+        const partialRaw = streamedRaw || `[${resolvedEmotion}] ${textBuf}`;
+        const partial = parseEmotionReply(partialRaw);
         if (!partial.emotion || partial.emotion === 'normal') {
           partial.emotion = resolvedEmotion;
         }
         recordTurn(cleanInput, partial, cfg);
-        return partial;
+        return { ...partial, rawText: partialRaw, partialError: err?.message || String(err) };
       }
-      const fallback = parseEmotionReply(
-        buildDemoReply(cleanInput, cfg, weatherSnapshot, dinoContext, alarmContext, { ritualContext })
-      );
+      const demoRaw = buildDemoReply(cleanInput, cfg, weatherSnapshot, dinoContext, alarmContext, { ritualContext });
+      const fallback = parseEmotionReply(demoRaw);
       recordTurn(cleanInput, fallback, cfg);
       if (typeof onEmotion === 'function') onEmotion(fallback.emotion);
       if (typeof onSentence === 'function' && fallback.text) onSentence(fallback.text, fallback.emotion);
-      return { ...fallback, fellBackToDemo: true };
+      return { ...fallback, rawText: demoRaw, fellBackToDemo: true, fallbackReason: err?.message || '' };
     }
   }
 

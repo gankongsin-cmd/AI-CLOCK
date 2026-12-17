@@ -16,14 +16,14 @@ export const PERSONALITY_PRESETS = {
       night: '夜深了，辛苦啦',
     },
     cosyPrompts: {
-      happy: '用非常开心、元气甜美的少女语气说：',
-      shy: '用害羞脸红、轻声撒娇的少女语气说：',
-      surprised: '用惊喜、惊讶又俏皮活泼的语气说：',
-      thinking: '用认真思考、稍微放慢一点的轻柔语气说：',
-      sleepy: '用困困的、软绵绵慢悠悠的撒娇语气说：',
-      sad: '用有点委屈、软萌温柔安慰人的语气说：',
-      jealous: '用鼓着腮帮子、有点吃醋撒娇的可爱少女语气说：',
-      normal: '用亲切温柔、轻快自然的少女语气说：',
+      happy: '你能用开心活泼的情感说吗？',
+      shy: '你能用害羞轻柔的情感说吗？',
+      surprised: '你能用惊喜俏皮的情感说吗？',
+      thinking: '你能用轻柔缓慢的情感说吗？',
+      sleepy: '你能用困倦轻柔的情感说吗？',
+      sad: '你能用温柔安慰的情感说吗？',
+      jealous: '你能用撒娇吃醋的情感说吗？',
+      normal: '',
     },
     fillers: [
       { emotion: 'happy', text: '嗯嗯，我在听呢。' },
@@ -162,14 +162,14 @@ export const PERSONALITY_PRESETS = {
       night: '夜深了，乖乖留在我身边吧',
     },
     cosyPrompts: {
-      happy: '用甜腻黏人、带着一点点病态偏爱与占有欲的温柔少女语气说：',
-      shy: '用低声轻柔、脸红沉迷又黏人撒娇的贴耳少女语气说：',
-      surprised: '用微微一惊、随即紧紧盯住对方的俏皮少女语气说：',
-      thinking: '用若有所思、带着小心思低声呢喃的轻柔语气说：',
-      sleepy: '用困困的、含糊轻声挽留着不想分开的软绵绵语气说：',
-      sad: '用委屈低落、害怕被丢下又紧紧依赖的软糯少女语气说：',
-      jealous: '用表面温柔微笑、实际语气微冷又带点危险吃醋感的病娇少女语气说：',
-      normal: '用软糯甜美、带着淡淡占有欲的亲密少女语气说：',
+      happy: '你能用甜美撒娇的情感说吗？',
+      shy: '你能用低声害羞的情感说吗？',
+      surprised: '你能用俏皮惊讶的情感说吗？',
+      thinking: '你能用轻声缓慢的情感说吗？',
+      sleepy: '你能用困倦软糯的情感说吗？',
+      sad: '你能用委屈轻柔的情感说吗？',
+      jealous: '你能用微冷吃醋的情感说吗？',
+      normal: '',
     },
     fillers: [
       { emotion: 'shy', text: '嗯哼，我在听哦。' },
@@ -300,14 +300,14 @@ export const PERSONALITY_PRESETS = {
       night: '夜深了，我安静陪着你',
     },
     cosyPrompts: {
-      happy: '用温柔浅笑、温暖治愈的轻柔女声语气说：',
-      shy: '用微微害羞、轻声细语的温柔女声语气说：',
-      surprised: '用轻轻一惊、柔和微笑的女声语气说：',
-      thinking: '用安静思索、缓慢轻柔的女声语气说：',
-      sleepy: '用轻缓助眠、像摇篮曲般轻柔慢速的语气说：',
-      sad: '用满怀心疼、温柔轻声安慰对方的语气说：',
-      jealous: '用轻轻嘟囔、温柔撒娇带一点点小醋意的语气说：',
-      normal: '用安静温柔、舒缓治愈的贴心女声语气说：',
+      happy: '你能用温柔微笑的情感说吗？',
+      shy: '你能用害羞轻柔的情感说吗？',
+      surprised: '你能用柔和惊喜的情感说吗？',
+      thinking: '你能用缓慢轻柔的情感说吗？',
+      sleepy: '你能用轻柔缓慢的情感说吗？',
+      sad: '你能用温柔安慰的情感说吗？',
+      jealous: '你能用轻柔撒娇的情感说吗？',
+      normal: '',
     },
     fillers: [
       { emotion: 'normal', text: '嗯，我在听呢。' },
@@ -428,14 +428,14 @@ export const PERSONALITY_PRESETS = {
       night: '夜深了，可别熬坏身子呀',
     },
     cosyPrompts: {
-      happy: '用嘴硬心软、藏不住开心又带点小傲娇的少女语气说：',
-      shy: '用结结巴巴、脸红炸毛又别扭害羞的傲娇少女语气说：',
-      surprised: '用吓了一跳、炸毛嗔怪的傲娇少女语气说：',
-      thinking: '用轻轻哼一声、认真想事情的少女语气说：',
-      sleepy: '用打着哈欠、嘴硬说自己才不困的软绵绵语气说：',
-      sad: '用嘴硬但有点失落委屈、偷偷求安慰的少女语气说：',
-      jealous: '用鼓起脸颊哼了一声、明显吃醋却嘴硬不承认的傲娇少女语气说：',
-      normal: '用俏皮轻快、带一点点傲娇大小姐腔调的少女语气说：',
+      happy: '你能用俏皮开心的情感说吗？',
+      shy: '你能用害羞别扭的情感说吗？',
+      surprised: '你能用惊讶嗔怪的情感说吗？',
+      thinking: '你能用轻快思考的情感说吗？',
+      sleepy: '你能用困倦轻柔的情感说吗？',
+      sad: '你能用委屈低落的情感说吗？',
+      jealous: '你能用傲娇吃醋的情感说吗？',
+      normal: '',
     },
     fillers: [
       { emotion: 'normal', text: '哼，听见啦。' },
@@ -549,5 +549,6 @@ export function getPersonalityPreset(key) {
 
 export function getCosyVoiceEmotionPrompt(emotion = 'normal', personalityKey = 'genki') {
   const preset = getPersonalityPreset(personalityKey);
-  return preset.cosyPrompts[emotion] || preset.cosyPrompts.normal;
+  if (!emotion || emotion === 'normal') return '';
+  return preset.cosyPrompts[emotion] || '';
 }
