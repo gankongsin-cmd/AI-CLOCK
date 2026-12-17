@@ -11,7 +11,7 @@ const TRACK_LIST_TTL_MS = 15 * 60 * 1000; // 15 minutes to avoid GitHub API rate
 const MAX_CACHED_TRACKS = 4;
 const MAX_SINGLE_TRACK_BYTES = 18 * 1024 * 1024; // 18 MB safety cap per track
 const AUDIO_EXT_RE = /\.(mp3|m4a|ogg|wav)$/i;
-const DEFAULT_TRACK_URL = './audio/alarm.mp3';
+const DEFAULT_TRACK_URL = './audio/angel_morning.mp3';
 
 export function isCustomAlarmTrackUrl(value) {
   const str = String(value || '').trim();
@@ -22,9 +22,9 @@ export function extractTrackNameFromUrl(url) {
   const clean = String(url || '').split('?')[0].split('#')[0];
   const raw = clean.replace(/^\.\/audio\//, '');
   try {
-    return decodeURIComponent(raw) || 'alarm.mp3';
+    return decodeURIComponent(raw) || 'angel_morning.mp3';
   } catch {
-    return raw || 'alarm.mp3';
+    return raw || 'angel_morning.mp3';
   }
 }
 
@@ -426,11 +426,11 @@ export function createAlarmAudioStore() {
       }
     }
 
-    // Always ensure built-in ./audio/alarm.mp3 exists as fallback choice
+    // Always ensure built-in default track exists as fallback choice
     if (mergedMap.size === 0) {
       const cacheRec = cachedByUrl.get(DEFAULT_TRACK_URL);
       mergedMap.set(DEFAULT_TRACK_URL, {
-        name: 'alarm.mp3',
+        name: 'angel_morning.mp3',
         url: DEFAULT_TRACK_URL,
         size: cacheRec?.size || 0,
         version: cacheRec?.version || '',

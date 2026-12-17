@@ -2202,7 +2202,7 @@ function renderAlarmTrackSelectOptions(tracks, selectedUrl) {
     const opt = document.createElement('option');
     opt.value = t.url;
     const tags = [];
-    if (t.url === './audio/alarm.mp3') tags.push('默认');
+    if (t.url === './audio/angel_morning.mp3') tags.push('默认');
     const sizeText = formatTrackBytes(t.size);
     if (sizeText) tags.push(sizeText);
     if (t.cached) tags.push('已缓存');
@@ -2239,7 +2239,20 @@ async function refreshAlarmTrackList({ selectedUrl = '', repoSlug = '', forceRef
       repoSlug: repoSlug || el(fieldIds.alarmAudioRepo)?.value || config.alarmAudioRepo,
     });
     discoveredAlarmTracks = result.tracks;
-    renderAlarmTrackSelectOptions(result.tracks, target);
+    // If previously selected track was renamed/removed from repo (not in live repo listing and not cached),
+    // smoothly auto-select the first available repo track instead of leaving a dead 404 entry.
+    let resolvedTarget = target;
+    const isAuthoritative = result.source === 'local' || result.source === 'github' || result.source === 'manifest';
+    if (isAuthoritative && isCustomAlarmTrackUrl(target)) {
+      const matched = result.tracks.find((t) => t.url === target);
+      if (!matched || matched.source === 'cache-only') {
+        const firstLive = result.tracks.find((t) => t.source !== 'cache-only');
+        if (firstLive && !matched) {
+          resolvedTarget = firstLive.url;
+        }
+      }
+    }
+    renderAlarmTrackSelectOptions(result.tracks, resolvedTarget);
     syncConditionalSettingsFields();
 
     if (alarmTrackHint) {
@@ -2267,7 +2280,7 @@ async function refreshAlarmTrackList({ selectedUrl = '', repoSlug = '', forceRef
 }
 
 async function warmActiveAlarmCacheInBackground(cfg = config) {
-  const target = normalizeTrackUrl(cfg?.alarmSound);
+  let target = normalizeTrackUrl(cfg?.alarmSound);
   if (!isCustomAlarmTrackUrl(target)) return;
   try {
     const discovery = await alarmAudioStore.discoverTracks({
@@ -2275,7 +2288,16 @@ async function warmActiveAlarmCacheInBackground(cfg = config) {
       repoSlug: cfg?.alarmAudioRepo || '',
     });
     discoveredAlarmTracks = discovery.tracks;
-    const matched = discovery.tracks.find((t) => t.url === target);
+    let matched = discovery.tracks.find((t) => t.url === target);
+    // Auto-heal if the saved track was renamed/deleted in repo and isn't cached locally
+    if (!matched && discovery.tracks.length > 0) {
+      const firstLive = discovery.tracks.find((t) => t.source !== 'cache-only') || discovery.tracks[0];
+      if (firstLive && isCustomAlarmTrackUrl(firstLive.url)) {
+        target = firstLive.url;
+        matched = firstLive;
+        config = saveConfig({ ...config, alarmSound: target });
+      }
+    }
     await alarmAudioStore.ensureCached(matched || target, { protectedUrls: [target] });
   } catch {
     // Best-effort offline pre-caching; playback still falls back to direct URL or chime

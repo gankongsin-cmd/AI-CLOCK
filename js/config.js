@@ -109,7 +109,7 @@ export const DEFAULT_CONFIG = {
   nightMuteMic: true,
   hourlyChimeEnabled: true,
   proactiveEnabled: true,
-  alarmSound: './audio/alarm.mp3', // './audio/<file>' | 'synth' (legacy 'custom_file' migrates automatically)
+  alarmSound: './audio/angel_morning.mp3', // './audio/<file>' | 'synth' (legacy 'custom_file' migrates automatically)
   alarmRingSec: 10,                // seconds before fading out into Dino + Angel wake-up (4..60)
   timerUseAlarmSound: false,       // optional: also ring selected custom MP3 briefly (5s) on countdown end
   alarmAudioRepo: '',              // optional GitHub owner/repo (auto-detected on *.github.io)
