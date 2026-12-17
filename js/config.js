@@ -1,3 +1,5 @@
+import { normalizeRepoSlug, normalizeTrackUrl } from './alarm-audio-store.js';
+
 export const STORAGE_KEY = 'airi_desk_clock_config_v1';
 export const MEMORY_STORAGE_KEY = 'airi_desk_clock_memory_v1';
 export const MAX_FIXED_MEMORIES = 30;
@@ -107,6 +109,10 @@ export const DEFAULT_CONFIG = {
   nightMuteMic: true,
   hourlyChimeEnabled: true,
   proactiveEnabled: true,
+  alarmSound: './audio/alarm.mp3', // './audio/<file>' | 'synth' (legacy 'custom_file' migrates automatically)
+  alarmRingSec: 10,                // seconds before fading out into Dino + Angel wake-up (4..60)
+  timerUseAlarmSound: false,       // optional: also ring selected custom MP3 briefly (5s) on countdown end
+  alarmAudioRepo: '',              // optional GitHub owner/repo (auto-detected on *.github.io)
   ambientSound: 'off', // off | rain | cafe | fire | auto_rain
   ambientVolume: 0.22,
 
@@ -206,6 +212,11 @@ function normalizeConfig(raw) {
   merged.nightMuteMic = merged.nightMuteMic !== false;
   merged.hourlyChimeEnabled = merged.hourlyChimeEnabled !== false;
   merged.proactiveEnabled = merged.proactiveEnabled !== false;
+  merged.alarmSound = normalizeTrackUrl(merged.alarmSound);
+  const ringSec = Number(merged.alarmRingSec);
+  merged.alarmRingSec = Number.isFinite(ringSec) ? Math.max(4, Math.min(60, Math.round(ringSec))) : 10;
+  merged.timerUseAlarmSound = Boolean(merged.timerUseAlarmSound);
+  merged.alarmAudioRepo = normalizeRepoSlug(merged.alarmAudioRepo);
   merged.ambientSound = ['off', 'rain', 'cafe', 'fire', 'auto_rain'].includes(merged.ambientSound)
     ? merged.ambientSound
     : 'off';

@@ -1,6 +1,7 @@
 import { getSiliconFlowBaseUrl, getSiliconFlowKey } from './config.js';
 import { getCosyVoiceEmotionPrompt } from './personalities.js';
 import { buildTtsCacheKey, createTtsCache } from './tts-cache.js';
+import { createAlarmAudioStore, isCustomAlarmTrackUrl, normalizeTrackUrl } from './alarm-audio-store.js';
 
 const TTS_TIMEOUT_MS = 16000;
 const CLOUD_QUOTA_COOLDOWN_MS = 10 * 60 * 1000; // 10 min circuit breaker on 402/401/403
@@ -223,14 +224,20 @@ export function buildSiliconFlowTtsSpec(text, cfg, emotion = 'normal') {
   return { effectiveVoice, modelName, styledInput, speed: apiSpeed, playbackRate, cacheKey };
 }
 
-export function createAudioEngine({ cache, onDuckChange } = {}) {
+export function createAudioEngine({ cache, alarmStore, onDuckChange } = {}) {
   const ttsCache = cache || createTtsCache();
+  const alarmAudioStore = alarmStore || createAlarmAudioStore();
   let audioCtx = null;
   let activeSource = null;
   let activeFinish = null;
   let activeChimeNodes = [];
   let activeChimeTimer = null;
   let activeChimeFinish = null;
+  let activeAlarmAudio = null;
+  let activeAlarmObjectUrl = null;
+  let activeAlarmTimer = null;
+  let activeAlarmFadeTimer = null;
+  let activeAlarmFinish = null;
   let speakSeq = 0;
   let lipRafId = null;
   let simTimerId = null;
@@ -319,6 +326,43 @@ export function createAudioEngine({ cache, onDuckChange } = {}) {
     }
   }
 
+  function stopCustomAlarm() {
+    if (activeAlarmTimer) {
+      clearTimeout(activeAlarmTimer);
+      activeAlarmTimer = null;
+    }
+    if (activeAlarmFadeTimer) {
+      clearInterval(activeAlarmFadeTimer);
+      activeAlarmFadeTimer = null;
+    }
+    const el = activeAlarmAudio;
+    activeAlarmAudio = null;
+    if (el) {
+      try {
+        el.onended = null;
+        el.onerror = null;
+        el.pause();
+        el.currentTime = 0;
+      } catch {
+        // Ignore teardown errors on HTMLAudioElement
+      }
+    }
+    const objUrl = activeAlarmObjectUrl;
+    activeAlarmObjectUrl = null;
+    if (objUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      try {
+        URL.revokeObjectURL(objUrl);
+      } catch {
+        // Ignore
+      }
+    }
+    const finish = activeAlarmFinish;
+    activeAlarmFinish = null;
+    if (typeof finish === 'function') {
+      finish();
+    }
+  }
+
   function stopLipLoops(onMouth) {
     if (lipRafId) {
       cancelAnimationFrame(lipRafId);
@@ -344,6 +388,7 @@ export function createAudioEngine({ cache, onDuckChange } = {}) {
   function stop(onMouth) {
     speakSeq += 1;
     stopChime();
+    stopCustomAlarm();
     stopLipLoops(onMouth);
 
     if (activeSource) {
@@ -705,10 +750,10 @@ export function createAudioEngine({ cache, onDuckChange } = {}) {
     return { source };
   }
 
-  async function playChime(kind = 'hourly') {
-    if (muted) return;
+  async function playChime(kind = 'hourly', { ignoreMute = false } = {}) {
+    if (muted && !ignoreMute) return;
     await unlock();
-    if (!audioCtx || muted) return;
+    if (!audioCtx || (muted && !ignoreMute)) return;
 
     stopChime();
 
@@ -805,6 +850,202 @@ export function createAudioEngine({ cache, onDuckChange } = {}) {
     } finally {
       notifyDuck(false);
     }
+  }
+
+  /**
+   * Streams selected repo alarm audio (offline IndexedDB Blob first, direct URL fallback)
+   * via HTMLAudioElement (zero decodeAudioData RAM spike on 2GB tablets), with smooth
+   * fade-in/fade-out and automatic fallback to synthetic chime.
+   */
+  async function playAlarmRingtone(
+    cfg,
+    { ignoreMute = false, url = '', maxSecOverride = null, fallbackChimeKind = 'alarm' } = {}
+  ) {
+    if (muted && !ignoreMute) return { source: 'none' };
+    const targetUrl = normalizeTrackUrl(url || cfg?.alarmSound);
+    if (!isCustomAlarmTrackUrl(targetUrl)) {
+      await playChime(fallbackChimeKind, { ignoreMute });
+      return { source: 'synth' };
+    }
+
+    stopChime();
+    stopCustomAlarm();
+
+    const mySeq = speakSeq;
+    const rawSec = maxSecOverride !== null ? Number(maxSecOverride) : Number(cfg?.alarmRingSec);
+    const maxSec = Number.isFinite(rawSec) ? Math.max(3, Math.min(60, Math.round(rawSec))) : 10;
+
+    let resolved = { src: targetUrl, isObjectUrl: false, fromCache: false, url: targetUrl };
+    try {
+      const candidate = await alarmAudioStore.resolvePlayableSource(targetUrl, { warmInBackground: true });
+      if (candidate?.src) resolved = candidate;
+    } catch {
+      // Fall back to direct targetUrl
+    }
+
+    if (mySeq !== speakSeq || (muted && !ignoreMute)) {
+      if (resolved.isObjectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try {
+          URL.revokeObjectURL(resolved.src);
+        } catch {
+          // Ignore
+        }
+      }
+      return { source: 'stopped' };
+    }
+
+    const el = new Audio(resolved.src);
+    el.preload = 'auto';
+    el.loop = false;
+    try {
+      el.volume = 0.15;
+    } catch {
+      // Ignore read-only volume on iOS Safari
+    }
+
+    let loadOrPlayFailed = false;
+    let cancelled = false;
+    notifyDuck(true);
+
+    try {
+      activeAlarmAudio = el;
+      activeAlarmObjectUrl = resolved.isObjectUrl ? resolved.src : null;
+
+      await new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          if (activeAlarmFinish === finish) activeAlarmFinish = null;
+          if (activeAlarmTimer) {
+            clearTimeout(activeAlarmTimer);
+            activeAlarmTimer = null;
+          }
+          if (activeAlarmFadeTimer) {
+            clearInterval(activeAlarmFadeTimer);
+            activeAlarmFadeTimer = null;
+          }
+          if (activeAlarmAudio === el) {
+            activeAlarmAudio = null;
+          }
+          try {
+            el.onended = null;
+            el.onerror = null;
+            el.pause();
+            el.currentTime = 0;
+          } catch {
+            // Ignore cleanup errors
+          }
+          if (resolved.isObjectUrl) {
+            if (activeAlarmObjectUrl === resolved.src) activeAlarmObjectUrl = null;
+            if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+              try {
+                URL.revokeObjectURL(resolved.src);
+              } catch {
+                // Ignore
+              }
+            }
+          }
+          resolve();
+        };
+
+        activeAlarmFinish = finish;
+        el.onended = () => finish();
+        el.onerror = () => {
+          if (mySeq === speakSeq) loadOrPlayFailed = true;
+          finish();
+        };
+
+        const startFadeOut = () => {
+          if (settled || activeAlarmAudio !== el) return;
+          if (activeAlarmFadeTimer) {
+            clearInterval(activeAlarmFadeTimer);
+            activeAlarmFadeTimer = null;
+          }
+          const fadeMs = 850;
+          const stepMs = 50;
+          const totalSteps = Math.max(1, Math.round(fadeMs / stepMs));
+          const startVol = Number.isFinite(el.volume) ? el.volume : 1;
+          let step = 0;
+          activeAlarmFadeTimer = setInterval(() => {
+            step += 1;
+            const ratio = Math.max(0, 1 - step / totalSteps);
+            try {
+              el.volume = Math.max(0, Math.min(1, startVol * ratio));
+            } catch {
+              // Ignore
+            }
+            if (step >= totalSteps) {
+              finish();
+            }
+          }, stepMs);
+        };
+
+        const startFadeInAndSchedule = () => {
+          if (settled || activeAlarmAudio !== el) return;
+          if (mySeq !== speakSeq || (muted && !ignoreMute)) {
+            cancelled = true;
+            finish();
+            return;
+          }
+
+          // Smooth ~350ms fade-in so morning wake-up never startles harshly
+          let inStep = 0;
+          const inSteps = 7;
+          activeAlarmFadeTimer = setInterval(() => {
+            inStep += 1;
+            const nextVol = Math.min(1, 0.15 + (0.85 * inStep) / inSteps);
+            try {
+              el.volume = nextVol;
+            } catch {
+              // Ignore
+            }
+            if (inStep >= inSteps && activeAlarmFadeTimer) {
+              clearInterval(activeAlarmFadeTimer);
+              activeAlarmFadeTimer = null;
+            }
+          }, 50);
+
+          const fadeStartMs = Math.max(500, Math.round((maxSec - 0.9) * 1000));
+          activeAlarmTimer = setTimeout(startFadeOut, fadeStartMs);
+        };
+
+        let playPromise;
+        try {
+          playPromise = el.play();
+        } catch (syncErr) {
+          console.warn('[Alarm] Custom alarm audio play() threw synchronously:', syncErr);
+          loadOrPlayFailed = true;
+          finish();
+          return;
+        }
+
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise.then(startFadeInAndSchedule).catch((err) => {
+            if (mySeq !== speakSeq || (muted && !ignoreMute)) {
+              cancelled = true;
+            } else {
+              console.warn('[Alarm] Custom alarm audio playback failed, falling back to chime:', err);
+              loadOrPlayFailed = true;
+            }
+            finish();
+          });
+        } else {
+          startFadeInAndSchedule();
+        }
+      });
+    } finally {
+      notifyDuck(false);
+    }
+
+    if (cancelled || mySeq !== speakSeq || (muted && !ignoreMute)) {
+      return { source: 'stopped' };
+    }
+    if (loadOrPlayFailed) {
+      await playChime(fallbackChimeKind, { ignoreMute });
+      return { source: 'synth-fallback', url: targetUrl };
+    }
+    return { source: resolved.fromCache ? 'cached_file' : 'custom_file', url: targetUrl };
   }
 
   /**
@@ -1167,6 +1408,9 @@ export function createAudioEngine({ cache, onDuckChange } = {}) {
   return {
     unlock,
     playChime,
+    playAlarmRingtone,
+    stopCustomAlarm,
+    isAlarmPlaying: () => Boolean(activeAlarmAudio),
     speak,
     speakDinoLocal,
     speakCalloutInstant,

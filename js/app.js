@@ -16,6 +16,13 @@ import {
 } from './clock.js';
 import { createLive2DStage } from './live2d.js';
 import { createAudioEngine, uploadSiliconFlowVoice } from './audio.js';
+import {
+  createAlarmAudioStore,
+  extractTrackNameFromUrl,
+  formatTrackBytes,
+  isCustomAlarmTrackUrl,
+  normalizeTrackUrl,
+} from './alarm-audio-store.js';
 import { formatBytesCompact } from './tts-cache.js';
 import { createHandsFreeListener } from './listener.js';
 import { createBrainController } from './brain.js';
@@ -63,6 +70,7 @@ let manualNightMicOverride = false;
 let lastKnownWeatherRain = null;
 let lastProactiveBatteryAt = 0;
 let lastProactiveRainAt = 0;
+let discoveredAlarmTracks = [];
 
 // Core DOM nodes
 const topBar = document.getElementById('top-bar');
@@ -106,6 +114,12 @@ const settingsDialog = document.getElementById('settings-dialog');
 const btnCloseSettings = document.getElementById('btn-close-settings');
 const btnCancelSettings = document.getElementById('btn-cancel-settings');
 const btnResetSettings = document.getElementById('btn-reset-settings');
+const btnRefreshAlarmTracks = document.getElementById('btn-refresh-alarm-tracks');
+const btnTestAlarm = document.getElementById('btn-test-alarm');
+const btnCacheAlarm = document.getElementById('btn-cache-alarm');
+const btnClearAlarmCache = document.getElementById('btn-clear-alarm-cache');
+const alarmTrackHint = document.getElementById('alarm-track-hint');
+const alarmCacheMeta = document.getElementById('alarm-cache-meta');
 const btnTestTts = document.getElementById('btn-test-tts');
 const btnRefreshDinoVoices = document.getElementById('btn-refresh-dino-voices');
 const dinoVoiceHint = document.getElementById('dino-voice-hint');
@@ -138,7 +152,9 @@ const clock = createClockController(config.timeFormat, {
 });
 const weather = createWeatherController();
 const ambient = createAmbientSoundController();
+const alarmAudioStore = createAlarmAudioStore();
 const audio = createAudioEngine({
+  alarmStore: alarmAudioStore,
   onDuckChange: (isDucked) => ambient.setDucking(isDucked),
 });
 const dinoStage = createDinoStage();
@@ -1080,12 +1096,15 @@ async function handleAlarmTriggered(triggered) {
       onFallbackNotice: (notice) => showModeAlert(notice, 6500),
     });
 
-    // 1) Ring bright alarm chime (~1.5s)
-    stage.setEmotion('surprised', 9000, badgeText);
+    // 1) Ring selected repo alarm MP3 (offline cached first, or synthetic fallback chime) with smooth fade-out
+    const ringDurationMs = isCustomAlarmTrackUrl(config.alarmSound)
+      ? Math.max(9000, (Number(config.alarmRingSec) || 10) * 1000 + 1000)
+      : 9000;
+    stage.setEmotion('surprised', ringDurationMs, badgeText);
     stage.triggerMotion(['TapBody', 'Tap', 'Flick']);
     setVisualState('speaking', badgeText);
     revealTopBar();
-    await audio.playChime('alarm');
+    await audio.playAlarmRingtone(config);
     if (audio.isMuted() || !activeRingingMeta) {
       followUpPipeline.abort();
       return;
@@ -1457,7 +1476,11 @@ async function handleTimerExpired(expired) {
       revealTopBar();
 
       if (!audio.isMuted()) {
-        await audio.playChime('pomodoro');
+        if (config.timerUseAlarmSound && isCustomAlarmTrackUrl(config.alarmSound)) {
+          await audio.playAlarmRingtone(config, { maxSecOverride: 5, fallbackChimeKind: 'pomodoro' });
+        } else {
+          await audio.playChime('pomodoro');
+        }
         if (!audio.isMuted()) {
           await speakDinoWithStage(
             `嗷呜！太厉害啦${master}！${focusMin}分钟专注圆满完成，现在帮你开启5分钟休息倒计时！`,
@@ -1498,7 +1521,11 @@ async function handleTimerExpired(expired) {
     revealTopBar();
 
     if (!audio.isMuted()) {
-      await audio.playChime('timer');
+      if (config.timerUseAlarmSound && isCustomAlarmTrackUrl(config.alarmSound)) {
+        await audio.playAlarmRingtone(config, { maxSecOverride: 5, fallbackChimeKind: 'timer' });
+      } else {
+        await audio.playChime('timer');
+      }
       if (audio.isMuted()) return;
       if (config.dinoRelayEnabled) {
         await speakDinoWithStage(alertSpeech, { badge: `🦖 ${expired?.label || '时间到啦'}！` });
@@ -1994,6 +2021,10 @@ const fieldIds = {
   nightMuteMic: 'cfg-night-mute-mic',
   hourlyChimeEnabled: 'cfg-hourly-chime',
   proactiveEnabled: 'cfg-proactive',
+  alarmSound: 'cfg-alarm-sound',
+  alarmRingSec: 'cfg-alarm-ring-sec',
+  timerUseAlarmSound: 'cfg-timer-use-alarm',
+  alarmAudioRepo: 'cfg-alarm-audio-repo',
   ambientSound: 'cfg-ambient-sound',
   ambientVolume: 'cfg-ambient-volume',
   weatherEnabled: 'cfg-weather-enabled',
@@ -2125,6 +2156,132 @@ function syncContextStatusDisplay() {
   syncBondDisplay();
 }
 
+async function syncAlarmCacheMetaDisplay(selectedUrl = '') {
+  if (!alarmCacheMeta) return;
+  try {
+    const stats = await alarmAudioStore.getCacheStats();
+    const target = normalizeTrackUrl(selectedUrl || el(fieldIds.alarmSound)?.value || config.alarmSound);
+    const isCustom = isCustomAlarmTrackUrl(target);
+    if (btnCacheAlarm) {
+      btnCacheAlarm.disabled = !isCustom;
+    }
+    if (isCustom) {
+      const rec = await alarmAudioStore.getCachedRecord(target);
+      const trackInfo = discoveredAlarmTracks.find((t) => t.url === target);
+      if (rec && rec.blob) {
+        const outdated = Boolean(trackInfo?.version && rec.version && trackInfo.version !== rec.version);
+        const sz = formatTrackBytes(rec.size || rec.blob.size);
+        alarmCacheMeta.textContent = outdated
+          ? `本地缓存版本较旧（${sz}）· 仓库文件已更新，点保存或立即缓存将同步最新版`
+          : `✅ 当前铃声已离线缓存（${sz} · 断网也能秒响 · 共缓存 ${stats.count} 首）`;
+        return;
+      }
+      alarmCacheMeta.textContent =
+        stats.count > 0
+          ? `当前所选铃声尚未离线缓存（点保存或试听自动缓存 · 已有 ${stats.count} 首缓存）`
+          : '当前所选铃声尚未离线缓存（点保存、试听或右侧按钮立即缓存）';
+      return;
+    }
+    alarmCacheMeta.textContent =
+      stats.count > 0
+        ? `当前使用内置合成铃声（本地仍保留 ${stats.count} 首已缓存铃声，${formatTrackBytes(stats.totalBytes)}）`
+        : '当前使用内置清脆合成铃声（0 流量、无需缓存）';
+  } catch {
+    alarmCacheMeta.textContent = '本地铃声缓存就绪';
+  }
+}
+
+function renderAlarmTrackSelectOptions(tracks, selectedUrl) {
+  const selectEl = el(fieldIds.alarmSound);
+  if (!selectEl) return;
+  const target = normalizeTrackUrl(selectedUrl);
+  selectEl.textContent = '';
+
+  const list = Array.isArray(tracks) ? tracks : [];
+  for (const t of list) {
+    const opt = document.createElement('option');
+    opt.value = t.url;
+    const tags = [];
+    if (t.url === './audio/alarm.mp3') tags.push('默认');
+    const sizeText = formatTrackBytes(t.size);
+    if (sizeText) tags.push(sizeText);
+    if (t.cached) tags.push('已缓存');
+    else if (t.staleCache) tags.push('有更新');
+    if (t.source === 'cache-only') tags.push('仅本地缓存');
+    opt.textContent = `🎵 ${t.name}${tags.length > 0 ? `（${tags.join(' · ')}）` : ''}`;
+    selectEl.appendChild(opt);
+  }
+
+  if (isCustomAlarmTrackUrl(target) && !list.some((t) => t.url === target)) {
+    const savedOpt = document.createElement('option');
+    savedOpt.value = target;
+    savedOpt.textContent = `🎵 ${extractTrackNameFromUrl(target)}（已保存）`;
+    selectEl.appendChild(savedOpt);
+  }
+
+  const synthOpt = document.createElement('option');
+  synthOpt.value = 'synth';
+  synthOpt.textContent = '🔔 内置清脆合成铃声（0 流量 · 1.5 秒）';
+  selectEl.appendChild(synthOpt);
+
+  selectEl.value = target;
+}
+
+async function refreshAlarmTrackList({ selectedUrl = '', repoSlug = '', forceRefresh = false } = {}) {
+  const target = normalizeTrackUrl(selectedUrl || el(fieldIds.alarmSound)?.value || config.alarmSound);
+  if (alarmTrackHint && forceRefresh) {
+    alarmTrackHint.textContent = '正在扫描仓库 audio/ 目录中的音频文件...';
+  }
+  if (btnRefreshAlarmTracks) btnRefreshAlarmTracks.disabled = true;
+  try {
+    const result = await alarmAudioStore.discoverTracks({
+      forceRefresh,
+      repoSlug: repoSlug || el(fieldIds.alarmAudioRepo)?.value || config.alarmAudioRepo,
+    });
+    discoveredAlarmTracks = result.tracks;
+    renderAlarmTrackSelectOptions(result.tracks, target);
+    syncConditionalSettingsFields();
+
+    if (alarmTrackHint) {
+      const n = result.tracks.length;
+      if (result.source === 'local') {
+        alarmTrackHint.textContent = `已从本地 audio/ 目录自动检测到 ${n} 首铃声`;
+      } else if (result.source === 'github') {
+        alarmTrackHint.textContent = `已从 GitHub 仓库（${result.repo}）自动检测到 ${n} 首铃声`;
+      } else if (result.source === 'manifest') {
+        alarmTrackHint.textContent = `已从 audio/manifest.json 检测到 ${n} 首铃声`;
+      } else if (result.source === 'cached-list' || result.source === 'stale-list') {
+        const repoTip = result.repo ? ` · ${result.repo}` : '';
+        alarmTrackHint.textContent = `已加载 ${n} 首仓库铃声${repoTip}（上传新 MP3 后点「🔄 扫描铃声」立即刷新）`;
+      } else {
+        alarmTrackHint.textContent = result.repo
+          ? `暂未在 ${result.repo} 的 audio/ 检测到更多文件，当前保留默认与本地缓存铃声`
+          : '当前使用默认与本地缓存铃声（部署到 GitHub Pages 后会自动扫描仓库 audio/ 目录）';
+      }
+    }
+    await syncAlarmCacheMetaDisplay(el(fieldIds.alarmSound)?.value || target);
+    return result;
+  } finally {
+    if (btnRefreshAlarmTracks) btnRefreshAlarmTracks.disabled = false;
+  }
+}
+
+async function warmActiveAlarmCacheInBackground(cfg = config) {
+  const target = normalizeTrackUrl(cfg?.alarmSound);
+  if (!isCustomAlarmTrackUrl(target)) return;
+  try {
+    const discovery = await alarmAudioStore.discoverTracks({
+      forceRefresh: false,
+      repoSlug: cfg?.alarmAudioRepo || '',
+    });
+    discoveredAlarmTracks = discovery.tracks;
+    const matched = discovery.tracks.find((t) => t.url === target);
+    await alarmAudioStore.ensureCached(matched || target, { protectedUrls: [target] });
+  } catch {
+    // Best-effort offline pre-caching; playback still falls back to direct URL or chime
+  }
+}
+
 async function syncTtsCacheDisplay() {
   if (!ttsCacheMeta) return;
   try {
@@ -2205,6 +2362,10 @@ function syncConditionalSettingsFields() {
   el('cfg-auto-sleep-wrap').hidden = nightDisabled;
   el('cfg-auto-wake-wrap').hidden = nightDisabled;
   el('cfg-night-mute-mic-wrap').hidden = nightDisabled;
+  const isCustomAlarm = isCustomAlarmTrackUrl(el('cfg-alarm-sound').value);
+  el('cfg-alarm-ring-sec-wrap').hidden = !isCustomAlarm;
+  el('cfg-timer-alarm-wrap').hidden = !isCustomAlarm;
+  if (btnCacheAlarm) btnCacheAlarm.disabled = !isCustomAlarm;
   el('cfg-ambient-volume-wrap').hidden = el('cfg-ambient-sound').value === 'off';
   const weatherDisabled = !el('cfg-weather-enabled').checked;
   el('cfg-weather-city-wrap').hidden = weatherDisabled;
@@ -2233,6 +2394,7 @@ function syncConditionalSettingsFields() {
   el('stt-region-hint').hidden = !(sttProvider === 'siliconflow' && region !== 'cn');
 
   el('out-context-turns').textContent = String(el('cfg-context-turns').value);
+  el('out-alarm-ring-sec').textContent = String(el('cfg-alarm-ring-sec').value);
   el('out-ambient-volume').textContent = String(Math.round((Number(el('cfg-ambient-volume').value) || 0.22) * 100));
   el('out-tts-speed').textContent = Number(el('cfg-tts-speed').value).toFixed(2);
   el('out-tts-pitch').textContent = Number(el('cfg-tts-pitch').value).toFixed(2);
@@ -2261,6 +2423,10 @@ function populateSettingsForm(cfg) {
   el(fieldIds.nightMuteMic).checked = cfg.nightMuteMic !== false;
   el(fieldIds.hourlyChimeEnabled).checked = cfg.hourlyChimeEnabled !== false;
   el(fieldIds.proactiveEnabled).checked = cfg.proactiveEnabled !== false;
+  renderAlarmTrackSelectOptions(discoveredAlarmTracks, cfg.alarmSound);
+  el(fieldIds.alarmRingSec).value = cfg.alarmRingSec ?? 10;
+  el(fieldIds.timerUseAlarmSound).checked = Boolean(cfg.timerUseAlarmSound);
+  el(fieldIds.alarmAudioRepo).value = cfg.alarmAudioRepo || '';
   el(fieldIds.ambientSound).value = cfg.ambientSound || 'off';
   el(fieldIds.ambientVolume).value = cfg.ambientVolume ?? 0.22;
   el(fieldIds.weatherEnabled).checked = cfg.weatherEnabled !== false;
@@ -2320,6 +2486,7 @@ function populateSettingsForm(cfg) {
   syncContextStatusDisplay();
   syncTtsCacheDisplay();
   syncConditionalSettingsFields();
+  refreshAlarmTrackList({ selectedUrl: cfg.alarmSound, repoSlug: cfg.alarmAudioRepo, forceRefresh: false });
 }
 
 function readSettingsForm() {
@@ -2355,6 +2522,10 @@ function readSettingsForm() {
     nightMuteMic: el(fieldIds.nightMuteMic).checked,
     hourlyChimeEnabled: el(fieldIds.hourlyChimeEnabled).checked,
     proactiveEnabled: el(fieldIds.proactiveEnabled).checked,
+    alarmSound: el(fieldIds.alarmSound).value,
+    alarmRingSec: Number(el(fieldIds.alarmRingSec).value) || 10,
+    timerUseAlarmSound: el(fieldIds.timerUseAlarmSound).checked,
+    alarmAudioRepo: el(fieldIds.alarmAudioRepo).value.trim(),
     ambientSound: el(fieldIds.ambientSound).value,
     ambientVolume: Number(el(fieldIds.ambientVolume).value) || 0.22,
     weatherEnabled: el(fieldIds.weatherEnabled).checked,
@@ -2446,6 +2617,8 @@ el('cfg-siliconflow-region').addEventListener('change', () => {
 for (const id of [
   'cfg-model-preset',
   'cfg-night-dim-enabled',
+  'cfg-alarm-sound',
+  'cfg-alarm-ring-sec',
   'cfg-ambient-sound',
   'cfg-ambient-volume',
   'cfg-weather-enabled',
@@ -2557,6 +2730,103 @@ audio.onVoicesChanged(() => {
   }
 });
 
+el('cfg-alarm-sound').addEventListener('change', () => {
+  syncConditionalSettingsFields();
+  syncAlarmCacheMetaDisplay(el('cfg-alarm-sound').value);
+});
+
+let testingAlarm = false;
+if (btnRefreshAlarmTracks) {
+  btnRefreshAlarmTracks.addEventListener('click', async () => {
+    const selected = el(fieldIds.alarmSound).value;
+    const repo = el(fieldIds.alarmAudioRepo).value.trim();
+    await refreshAlarmTrackList({ selectedUrl: selected, repoSlug: repo, forceRefresh: true });
+  });
+}
+
+if (btnCacheAlarm) {
+  btnCacheAlarm.addEventListener('click', async () => {
+    const selected = normalizeTrackUrl(el(fieldIds.alarmSound).value);
+    if (!isCustomAlarmTrackUrl(selected)) return;
+    btnCacheAlarm.disabled = true;
+    const origText = btnCacheAlarm.textContent;
+    btnCacheAlarm.textContent = '⏳ 正在缓存...';
+    try {
+      const matched = discoveredAlarmTracks.find((t) => t.url === selected);
+      const res = await alarmAudioStore.ensureCached(matched || selected, {
+        force: true,
+        protectedUrls: [selected],
+      });
+      if (res.ok) {
+        if (alarmTrackHint) {
+          alarmTrackHint.textContent = `✅ 已离线缓存「${res.name || extractTrackNameFromUrl(selected)}」（${formatTrackBytes(res.size)}）`;
+        }
+        await refreshAlarmTrackList({
+          selectedUrl: selected,
+          repoSlug: el(fieldIds.alarmAudioRepo).value.trim(),
+          forceRefresh: false,
+        });
+      } else if (alarmTrackHint) {
+        alarmTrackHint.textContent = `⚠️ 缓存失败：${res.reason || '请确认文件已推送到仓库 audio/ 目录'}`;
+      }
+    } finally {
+      btnCacheAlarm.textContent = origText;
+      btnCacheAlarm.disabled = !isCustomAlarmTrackUrl(el(fieldIds.alarmSound).value);
+    }
+  });
+}
+
+if (btnClearAlarmCache) {
+  btnClearAlarmCache.addEventListener('click', async () => {
+    btnClearAlarmCache.disabled = true;
+    try {
+      await alarmAudioStore.clearCache();
+      await refreshAlarmTrackList({
+        selectedUrl: el(fieldIds.alarmSound).value,
+        repoSlug: el(fieldIds.alarmAudioRepo).value.trim(),
+        forceRefresh: false,
+      });
+    } finally {
+      btnClearAlarmCache.disabled = false;
+    }
+  });
+}
+
+if (btnTestAlarm) {
+  btnTestAlarm.addEventListener('click', async () => {
+    if (testingAlarm) {
+      audio.stop((v) => stage.setMouthOpen(v));
+      return;
+    }
+    const draft = readSettingsForm();
+    await audio.unlock();
+    const wasActiveAndUnpaused = listener.isActive() && !listener.isPaused();
+    if (wasActiveAndUnpaused) {
+      listener.setPaused(true);
+    }
+    testingAlarm = true;
+    btnTestAlarm.textContent = '⏹️ 停止';
+    try {
+      const res = await audio.playAlarmRingtone(draft, { ignoreMute: true });
+      if (res?.source === 'synth-fallback') {
+        showModeAlert(`未能播放 ${extractTrackNameFromUrl(draft.alarmSound)}，已自动使用内置合成铃声兜底`, 5500);
+      } else if (isCustomAlarmTrackUrl(draft.alarmSound)) {
+        const matched = discoveredAlarmTracks.find((t) => t.url === draft.alarmSound);
+        await alarmAudioStore.ensureCached(matched || draft.alarmSound, { protectedUrls: [draft.alarmSound] });
+        if (settingsDialog.open) {
+          await syncAlarmCacheMetaDisplay(draft.alarmSound);
+        }
+      }
+    } finally {
+      testingAlarm = false;
+      btnTestAlarm.textContent = '🔔 试听';
+      if (wasActiveAndUnpaused && !busy && !audio.isSpeaking()) {
+        listener.setPaused(false);
+      }
+    }
+  });
+}
+
 btnTestDino.addEventListener('click', async () => {
   const draft = readSettingsForm();
   await audio.unlock();
@@ -2647,6 +2917,9 @@ btnTestTts.addEventListener('click', async () => {
 });
 
 settingsDialog.addEventListener('close', async () => {
+  if (testingAlarm || audio.isAlarmPlaying()) {
+    audio.stop((v) => stage.setMouthOpen(v));
+  }
   const action = settingsDialog.returnValue;
   settingsDialog.returnValue = '';
   scheduleTopBarHide();
@@ -2680,6 +2953,18 @@ settingsDialog.addEventListener('close', async () => {
   listener.updateConfig(config);
   brain.setSummary(el('cfg-context-summary').value, config);
   brain.syncPersistence(config);
+
+  if (isCustomAlarmTrackUrl(config.alarmSound)) {
+    const matched = discoveredAlarmTracks.find((t) => t.url === config.alarmSound);
+    alarmAudioStore
+      .ensureCached(matched || config.alarmSound, { protectedUrls: [config.alarmSound] })
+      .then((res) => {
+        if (res?.ok && !res.fromCache) {
+          flashStatusMessage(`💾 已离线缓存铃声「${res.name || extractTrackNameFromUrl(config.alarmSound)}」`, 4200);
+        }
+      })
+      .catch(() => {});
+  }
 
   if (cityRenamedWithoutCoordChange) {
     geocodeCity(config.weatherCity)
@@ -2789,6 +3074,9 @@ function boot() {
   const thPct = Math.min(92, Math.max(8, Math.round(((Number(config.vadThreshold) || 0.035) / 0.14) * 100)));
   lastThresholdPct = thPct;
   micThresholdMark.style.left = `${thPct}%`;
+
+  // Quietly pre-cache selected custom alarm MP3 offline for reliable overnight wake-up
+  warmActiveAlarmCacheInBackground(config);
 }
 
 boot();

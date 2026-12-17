@@ -1596,13 +1596,14 @@ html[data-low-power="false"] dialog::backdrop {
 
 .memory-add-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
 
 .memory-add-row input,
 .memory-add-row select {
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
 }
 

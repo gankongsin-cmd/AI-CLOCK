@@ -11,7 +11,7 @@
   <title>Airi Clock · 桌面萌妹语音时钟</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./css/style.css?v=20261215c">
+  <link rel="stylesheet" href="./css/style.css?v=20261217a">
 </head>
 <body>
   <div id="app" class="desk-shell">
@@ -487,6 +487,44 @@
               <input id="cfg-night-mute-mic" type="checkbox">
               <span><strong>休眠时段自动暂停麦克风监听</strong>（防止旧 Android 平板半夜提示音，早上自动恢复监听）</span>
             </label>
+            <div class="field field-full">
+              <span>闹钟铃声（往仓库 <code>audio/</code> 传新 MP3 即自动检测，选中自动离线缓存）</span>
+              <div class="memory-add-row">
+                <select id="cfg-alarm-sound">
+                  <option value="./audio/alarm.mp3">🎵 alarm.mp3（默认专属铃声）</option>
+                  <option value="synth">🔔 内置清脆合成铃声（0 流量 · 1.5 秒）</option>
+                </select>
+                <button type="button" id="btn-refresh-alarm-tracks" class="secondary-btn small-btn" title="重新扫描仓库 audio/ 中的音频文件">🔄 扫描铃声</button>
+                <button type="button" id="btn-test-alarm" class="secondary-btn small-btn">🔔 试听</button>
+              </div>
+              <span id="alarm-track-hint" class="field-hint" aria-live="polite"></span>
+            </div>
+            <label class="field field-full" id="cfg-alarm-ring-sec-wrap">
+              <span>专属铃声响铃时长（<output id="out-alarm-ring-sec">10</output> 秒后淡出，接小恐龙报时与爱莉叫醒）</span>
+              <input id="cfg-alarm-ring-sec" type="range" min="4" max="60" step="1">
+            </label>
+            <label class="field checkbox-field" id="cfg-timer-alarm-wrap">
+              <input id="cfg-timer-use-alarm" type="checkbox">
+              <span><strong>倒计时 / 番茄钟结束也使用专属铃声</strong>（短响 5 秒后淡出接小恐龙提醒；关闭时用 0.9 秒短促叮咚）</span>
+            </label>
+            <div class="field field-full" id="cfg-alarm-cache-row">
+              <div class="dino-test-actions" style="margin-top:0; justify-content: space-between; align-items: center;">
+                <span id="alarm-cache-meta" class="field-hint">正在检测本地铃声缓存...</span>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <button type="button" id="btn-cache-alarm" class="secondary-btn small-btn">💾 立即缓存当前铃声</button>
+                  <button type="button" id="btn-clear-alarm-cache" class="text-btn small-btn">清空铃声缓存</button>
+                </div>
+              </div>
+            </div>
+            <details class="field field-full clone-box" id="cfg-alarm-repo-details">
+              <summary class="clone-summary">📂 进阶：自定义 GitHub 仓库地址（GitHub Pages 默认自动识别，无需填写）</summary>
+              <div class="field-grid clone-grid">
+                <label class="field field-full">
+                  <span>GitHub 仓库（格式：<code>用户名/仓库名</code>，仅使用自定义域名或 Cloudflare Pages 时需填写）</span>
+                  <input id="cfg-alarm-audio-repo" type="text" placeholder="例如：yourname/airi-clock">
+                </label>
+              </div>
+            </details>
             <label class="field checkbox-field">
               <input id="cfg-hourly-chime" type="checkbox">
               <span><strong>整点语音报时</strong>（柔和风铃 + 报整点 + 分时段关心，自动避开休眠时段）</span>
@@ -816,6 +854,6 @@
     crossorigin="anonymous"
     defer
   ></script>
-  <script type="module" src="./js/app.js?v=20261215c"></script>
+  <script type="module" src="./js/app.js?v=20261217a"></script>
 </body>
 </html>
